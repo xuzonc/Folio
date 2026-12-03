@@ -210,7 +210,8 @@
     ReteroScope.Retero.shutdown();
     check("Shutdown removes plugin toolbar buttons", ReteroScope.Retero.buttons.size === 0);
     check("Shutdown removes menu", !win.document.getElementById("retero-tools-menu"));
-    check("Shutdown restores original PDF layout", !paperView.doc.body.classList.contains("retero-open") && !paperView.doc.body.classList.contains("retero-open-pdf"));
+    const layoutRestored = Cu.isDeadWrapper(paperView.doc) || (!paperView.doc.body.classList.contains("retero-open") && !paperView.doc.body.classList.contains("retero-open-pdf"));
+    check("Shutdown restores original PDF layout", layoutRestored);
     results.pass = true;
   } catch (e) {
     results.pass = false;

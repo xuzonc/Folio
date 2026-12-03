@@ -42,8 +42,16 @@ var Retero = {
       this.closeView(reader);
       if (view?.saving) pendingSaves.push(view.saving);
     }
-    for (const button of this.buttons) button.remove();
-    for (const menu of this.menus) menu.remove();
+    for (const button of this.buttons) {
+      try {
+        if (typeof Cu === "undefined" || !Cu.isDeadWrapper?.(button)) button.remove();
+      } catch (_) {}
+    }
+    for (const menu of this.menus) {
+      try {
+        if (typeof Cu === "undefined" || !Cu.isDeadWrapper?.(menu)) menu.remove();
+      } catch (_) {}
+    }
     this.views.clear();
     this.buttons.clear();
     this.menus.clear();

@@ -1,17 +1,19 @@
 # 项目记忆
 
-## 当前交接状态（2026-12-04，0.6.7）
+## 当前交接状态（2026-12-04，0.7.0）
 
-- **目标与安装包**：Folio（原名知译 · PaperLoom），面向 Zotero 10.0.9。当前发布包为 `dist/retero-0.6.7.xpi`，正式源码为 `manifest.json`、`bootstrap.js` 和 `content/`。插件 ID 为 `retero@local.reader`，设置键为 `retero.settings`，缓存目录为 `retero`。
-- **双模式阅读 + 跨页寻图审计修复**：顶栏提供 `双栏 | PDF 译文` 一键切换：
-  - `双栏` 模式：左栏为去噪/合段后的极简正文（`双语 | 仅译 | 仅英`），滚动或点击引用图表的段落时（220ms 防抖），右栏 Zotero 原生可滚动 PDF 自动跳转到**图片所在页**。`core.js` 支持前后页双向寻图（`pIdx - 1` 与 `pIdx + 1`）及连续附图配对，`plugin.js` 新增 `refineCrossPageFigureLocations` 基于 PDF.js `getOperatorList` 图像/矢量指令计数复核纯矢量跨页图；当图与图注分处两页时，下拉框标明 `图P9 / 注P10` 并提供一键「看图注 / 看图片」切换。
-  - `PDF 译文` 模式：左栏为全文档连续垂直滚动的原版式覆盖译文流（优先高分 `_pdfRenderer`，按左栏/右栏/通栏独立覆盖不串栏，「译本页」覆盖可视页及跨页续段，「译全文」实时刷新覆盖框），右栏同步展示原版 Zotero PDF。
-  - **审计清理**：修复快捷切换引擎时旧 `renderFigureCaption` 空引用报错、自定义域名密钥检查参数遗漏、首次点 `−/+` 缩放 `pdfViewer` 未初始化及 `settings` 保存遗漏 `legacyCredentialOrigins`，清理约 280 行历史冗余死代码。
-- **图表**：编号图注优先匹配，先找符合栏位和邻近关系的同页图块，再尝试上一页较大的图块。扩展裁剪尝试保留面板和边缘标签，空白或失败时尝试其他候选或原生 SDT 裁剪，仍无法定位时提供原始 PDF。图页和图注页分离时分别标记。公开论文 Fig. 4、6、7 的图位于图注上一页，复测均恢复。
-- **翻译与外观**：9 种服务按类选择，各自保存接口、模型和应用 ID。OpenAI 兼容预设包括本机 Ollama。密钥按服务和网络来源存取，对当前旧设置的同来源密钥保留兼容。译文按服务、地址、模型和原文缓存。前端采用暖纸色（`#faf7f0`）+ 墨蓝强调色（`#3d5a80`）学术阅读风格：英文衬线（Iowan Old Style / Charter / Georgia，行高 1.7）、中文黑体（行高 1.9、两端对齐）、1.1em 段落间距、去竖线译文、磨砂顶栏及卡片阴影图表。
-- **验证**：Node 9 组测试（含新增 `tests/sdt-golden.test.cjs` 与基于真实 Zotero 10.0.9 隔离导出的合成 PDF 快照 `tests/fixtures/sdt-academic.json`）及 3 个 JS 文件语法检查通过；T2–T5 修改后尚未重跑 XPI 打包与全量 Zotero 10.0.9 集成测试（计划于 T6 统一验证）。历史 0.6.7 合成 PDF 报告位于 `tests/reports/zotero-10.0.9-v0.6.7.json`；公开 14 页双栏论文历史基线位于 `tests/reports/zotero-10.0.9-v0.5.0-public.json`。
-- **边界**：翻译服务以模拟响应验证。扫描件需先 OCR。复杂跨多页图表和无图注的纯矢量图仍依赖原生 PDF 供核对。用户正式库和正式插件配置未用于本轮测试。
-- **复现与接手**：先读 `AGENTS.md`、`README.md` 和本节。按 README 运行包检查和隔离 Zotero 测试。后续如遇具体版面误判，先记录页码、SDT 块类别及坐标，再针对样例修正。
+- **目标与安装包**：Folio（原名知译 · PaperLoom），面向 Zotero 10.0.9。当前正式发布包为 `dist/retero-0.7.0.xpi`（SHA-256: `417209dc5856748286aa500111cad1ade32187c3b2b01cb49165c964c556f06c`），正式源码为 `manifest.json`、`bootstrap.js` 和 `content/`。插件 ID 为 `retero@local.reader`，设置键为 `retero.settings`，缓存目录为 `retero`（`translations` 与 `figures` 缓存结构保持兼容）。
+- **核心架构与功能（T1–T6 完成）**：
+  - **双模式阅读**：`双栏` 模式（左栏去噪/合段极简正文、`双语 | 仅译 | 仅英`、12–28px 字号；右栏原位复用 Zotero 原生可滚动 PDF，引用段落点击/滚动 220ms 防抖自动跳页、`‹ / 下拉 / ›` 切图、跨页 `看图注 / 看图片` 切换、右栏工具栏「译图注」轻量弹层显示英文图注与中文译文并复用缓存）与 `PDF 译文` 模式（全文档连续垂直滚动原版式覆盖译文，按栏独立覆盖不串栏，「译本页」/点击覆盖框切换原文与译文）。
+  - **SDT 与 Provider 抽象（T2 / T5）**：`content/core.js` 中的 `extractDocumentFromSDT` 拆分为 `collectTopBlocks`、`detectMarginHeaders`、`pairVisualsAndCaptions`、`absorbCaptionContinuations`、`buildReadingItems`；9 种翻译服务抽取为纯函数 `buildProviderRequests` / `parseProviderResponse`，统一 `credentialScope`；清理 13 个无用 CSS 类与历史图表裁剪死代码，保留 `cropStore` 透传读写。
+  - **健壮性与性能（T3 / T4）**：关闭阅读标签通过 `Zotero.Notifier` / `unload` 释放 `view` 并清空 `Retero.views`，`shutdown()` 增加 `Cu.isDeadWrapper` 防护；批量翻译支持单段容错、鉴权/额度/连续 3 段失败中止、429/5xx 指数退避与 `Retry-After`、`Set<AbortController>` 停止；配置/译文 key 记忆化、按页段落索引与增量覆盖层刷新、`save()` 1.5s 防抖 + 结束/销毁/卸载立即落盘、`renderedPages` 8 页 LRU 与离屏图片释放、`IntersectionObserver` 可见页追踪。
+  - **说明与构建校验（T1 / T3 / T6）**：`README.md` 与插件内 `help()` 均完整说明 9 种服务联网域名与计费规则；`scripts/build.py` 强制断言 `README.md` 标题版本与 `manifest.json` 一致。
+- **验证状态**：
+  - 语法检查（`node --check` 检查 4 个 JS 文件）通过；9 组 Node 单测全部通过（模拟环境，未联网）。
+  - 打包与校验（`scripts/build.py` + `tests/package.test.py`）通过。
+  - 真实 Zotero 10.0.9 隔离无头集成测试（合成 PDF `tests/fixtures/academic-paper-fixture.pdf`）**45/45** 检查全部通过（exit code 0），报告见 `tests/reports/zotero-10.0.9-v0.7.0.json`；并已完成截图 `reader-preview.png` 人工视觉核对（顶栏单行 40px、`双栏` 暖纸色左栏与右栏原生 PDF/图注按钮排版正常）。
+- **已知边界**：翻译服务在单测与集成测试中均以模拟响应验证，未发起真实外部网络翻译请求；0.7.0 尚未用外部 14 页公开论文复测（历史基线为 `tests/reports/zotero-10.0.9-v0.5.0-public.json`）；扫描件需先 OCR；用户正式文献库与正式配置未用于本轮测试。
+- **复现与接手**：先读 `AGENTS.md`、`README.md` 和本节，再按 `README.md` 第五节运行语法检查、Node 单测、包校验与隔离 Zotero 集成测试。
 
 ## 2026-11-27：需求与可行性初步确认
 
@@ -342,6 +344,28 @@
   - `node --check bootstrap.js && node --check content/core.js && node --check content/plugin.js`：通过。
   - `for f in tests/*.test.cjs; do node "$f"; done`：全部 9 组 Node 测试（含 `tests/sdt-golden.test.cjs` 与 `tests/providers-and-sdt.test.cjs`）全部通过。
 - **未验证项**：本任务未运行 `scripts/build.py` 打包及完整 `tests/run_zotero_integration.py` 集成测试（留待 T6 统一验证）；`sdt-academic.json` 是在 `blockFontMeta: null` 条件下导出的，含 `blockFontMeta` 字体大小的分支由 `tests/providers-and-sdt.test.cjs` 中的模拟用例覆盖。
+
+
+## 2026-12-04：0.7.0 发布与全量验证
+
+- **用户需求**：完成任务 T6（发布 0.7.0 + 全量集成验证），同步版本号与文档、增加构建版本一致性校验、打包 `dist/retero-0.7.0.xpi`、运行全部语法检查与 9 组 Node 单测、运行真实 Zotero 10.0.9 隔离集成测试并核看截图。
+- **主要修改文件与原因**：
+  - `manifest.json`：版本由 `0.6.7` 升至 `0.7.0`。
+  - `README.md`：标题更新为 `# Folio 0.7.0 使用说明`，安装包路径改为 `dist/retero-0.7.0.xpi`，将「译图注」小弹层从“计划中，尚未实现”更新为当前已实现说明，测试报告链接更新为 `tests/reports/zotero-10.0.9-v0.7.0.json`。
+  - `scripts/build.py`：增加断言检查 `README.md` 首行标题版本号与 `manifest.json` `version` 一致。
+  - `content/plugin.js`：`shutdown()` 清理 `this.buttons` / `this.menus` 时增加 `Cu.isDeadWrapper` 与 `try/catch` 防护，修复已关闭阅读标签导致 `button.remove()` 抛出 `TypeError: can't access dead object` 的真实 Zotero 退出异常。
+  - `tests/integration-harness.js`：第 213 行在检查 `paperView.doc.body.classList` 前先判断 `Cu.isDeadWrapper(paperView.doc)`，避免标签页关闭后访问已销毁文档对象报错。
+  - `dist/retero-0.7.0.xpi` & `tests/reports/zotero-10.0.9-v0.7.0.json`：构建并生成 0.7.0 发布包与集成测试报告。
+- **测试命令与结果**：
+  - 打包与校验：`python3 scripts/build.py && python3 tests/package.test.py` 通过，产物 `dist/retero-0.7.0.xpi`（SHA-256: `417209dc5856748286aa500111cad1ade32187c3b2b01cb49165c964c556f06c`）。
+  - 语法检查：`node --check bootstrap.js && node --check content/core.js && node --check content/plugin.js && node --check tests/integration-harness.js` 全部通过。
+  - Node 单测：全部 9 组（`bootstrap.test.cjs`、`core.test.cjs`、`translation.test.cjs`、`free-translation.test.cjs`、`providers-and-sdt.test.cjs`、`providers-adapter.test.cjs`、`robustness.test.cjs`、`performance.test.cjs`、`sdt-golden.test.cjs`）全部通过（模拟环境，未联网）。
+  - 真实 Zotero 10.0.9 集成测试：`python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf --expected-figures 2 --capture` 在隔离临时配置中运行，**45/45 checks passed**（exit code 0），含新增的 `Help dialog includes network and billing section`、`Caption translate button exists in right toolbar`、`Caption popover displays figure caption`、`Closing all reader tabs clears Retero.views to 0`。
+  - 截图人工视觉核对：查看隔离目录生成的 `reader-preview.png`，顶栏单行 40px、暖纸色左栏（标题、选中态 `1. Introduction` 与右上角 `译` 按钮、英文排版）、右栏原生 PDF 与 `Fig. 1 · P1` / `译图注` 工具栏均渲染正常。
+- **未验证项**：
+  - 真实外部网络翻译 API 调用（单测与集成测试均使用模拟响应）。
+  - 外部 14 页公开论文 `--report-suffix=-public` 复测（本工作区未提供该外部 PDF）。
+  - 用户正式 Zotero 文献库与正式配置下的手工桌面交互。
 
 
 

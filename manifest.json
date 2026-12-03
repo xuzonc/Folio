@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Folio",
-  "version": "0.6.7",
+  "version": "0.7.0",
   "description": "极简中英对照学术阅读：跨栏跨页智能合段、无关标题过滤、高精度图表解析缩放与多翻译引擎。",
   "applications": {
     "zotero": {
