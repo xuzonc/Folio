@@ -9,6 +9,21 @@ var Retero = {
     for (const win of Zotero.getMainWindows()) this.addMenu(win);
     this.handler = (event) => this.addButton(event);
     Zotero.Reader.registerEventListener("renderToolbar", this.handler, "retero@local.reader");
+    if (Zotero.Notifier?.registerObserver) {
+      this.notifierID = Zotero.Notifier.registerObserver(
+        {
+          notify: (event, type, ids) => {
+            if (event !== "close" || type !== "file") return;
+            for (const [reader, view] of Array.from(this.views.entries())) {
+              if (reader?._isTabClosed || (Array.isArray(ids) && ids.includes(reader?.itemID))) {
+                this.closeView(reader);
+              }
+            }
+          }
+        },
+        ["file"]
+      );
+    }
     for (const reader of Zotero.Reader._readers) {
       const doc = reader._iframeWindow?.document;
       const target = doc?.querySelector(".toolbar .end") || doc?.querySelector(".toolbar");
@@ -18,12 +33,31 @@ var Retero = {
 
   shutdown() {
     Zotero.Reader.unregisterEventListener("renderToolbar", this.handler);
-    for (const view of this.views.values()) view.destroy();
+    if (this.notifierID && Zotero.Notifier?.unregisterObserver) {
+      Zotero.Notifier.unregisterObserver(this.notifierID);
+      this.notifierID = null;
+    }
+    for (const reader of Array.from(this.views.keys())) this.closeView(reader);
     for (const button of this.buttons) button.remove();
     for (const menu of this.menus) menu.remove();
     this.views.clear();
     this.buttons.clear();
     this.menus.clear();
+  },
+
+  closeView(reader) {
+    const view = this.views.get(reader);
+    if (!view) return;
+    this.views.delete(reader);
+    view.destroy();
+  },
+
+  onMainWindowUnload(win) {
+    for (const [reader, view] of Array.from(this.views.entries())) {
+      if (!win || reader?._window === win || view.win?.top === win || view.doc?.defaultView?.top === win) {
+        this.closeView(reader);
+      }
+    }
   },
 
   addMenu(win) {
@@ -76,11 +110,12 @@ var Retero = {
     }
     const view = new ReadingView(reader, this.css);
     this.views.set(reader, view);
+    view._onUnload = () => this.closeView(reader);
+    reader._iframeWindow?.addEventListener?.("unload", view._onUnload, { once: true });
     try {
       await view.init();
     } catch (e) {
-      view.destroy();
-      this.views.delete(reader);
+      this.closeView(reader);
       throw new Error((view.stage || "init") + ": " + e.message);
     }
   }
@@ -102,9 +137,19 @@ class ReadingView {
     this.cropStore = {};
     this.busy = false;
     this.batch = false;
+    this.activeRequests = new Set();
     this.viewMode = "split";
     this.rightMode = "pdf";
     this.activeFigure = null;
+  }
+
+  abortAllRequests() {
+    for (const controller of this.activeRequests) {
+      try {
+        controller.abort();
+      } catch (_) {}
+    }
+    this.activeRequests.clear();
   }
 
   el(tag, text, parent, cls) {
@@ -278,7 +323,7 @@ class ReadingView {
     this.button("译全文", bar, () => this.translateAll(), "rt-btn-subtle");
     this.stopBtn = this.button("停止", bar, () => {
       this.stop = true;
-      this.request?.abort();
+      this.abortAllRequests();
       this.setStatus("已停止翻译");
     }, "rt-btn-subtle");
     this.stopBtn.hidden = true;
@@ -289,6 +334,63 @@ class ReadingView {
     this.button("设置", bar, () => this.settings(), "rt-btn-ghost");
     this.button("说明", bar, () => this.help(), "rt-btn-ghost");
     this.button("返回 PDF", bar, () => this.setVisible(false), "rt-btn-ghost");
+  }
+
+  async searchLoginsByRealm(httpRealm) {
+    if (typeof Services?.logins?.searchLoginsAsync === "function") {
+      try {
+        const res = await Services.logins.searchLoginsAsync({
+          origin: "chrome://retero",
+          httpRealm
+        });
+        if (Array.isArray(res)) return res;
+      } catch (_) {}
+    }
+    if (typeof Services?.logins?.findLogins === "function") {
+      return Services.logins.findLogins("chrome://retero", null, httpRealm) || [];
+    }
+    return [];
+  }
+
+  async getSecret(providerId, baseUrl, settingsObj = null) {
+    const meta = ReteroCore.getProviderMeta(providerId);
+    if (meta.auth === "none") return "";
+    const resolvedBase = (baseUrl || meta.defaultBase || "").trim();
+    if (meta.id === "openai" && ReteroCore.isLocalEndpoint(resolvedBase)) return "";
+
+    const scope = ReteroCore.credentialScope(meta.id, resolvedBase);
+    if (!scope) return "";
+    try {
+      const scoped = (await this.searchLoginsByRealm(scope)).find((x) => x.username === "api");
+      if (scoped?.password) return scoped.password;
+
+      const legacyOrigins = settingsObj?.legacyCredentialOrigins || {};
+      const legacyBound = legacyOrigins[meta.id];
+      if (legacyBound && legacyBound !== scope) {
+        return "";
+      }
+      const legacy = (await this.searchLoginsByRealm(meta.id)).find((x) => x.username === "api");
+      return legacy?.password || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  async setSecret(providerId, baseUrl, secretValue) {
+    const meta = ReteroCore.getProviderMeta(providerId);
+    const scope = ReteroCore.credentialScope(meta.id, (baseUrl || meta.defaultBase || "").trim());
+    if (!scope) throw new Error("接口地址无效，无法保存密钥。");
+    const { nsLoginInfo } = ChromeUtils.importESModule("resource://gre/modules/LoginInfo.sys.mjs");
+    const current = (await this.searchLoginsByRealm(scope)).find((x) => x.username === "api");
+    const login = new nsLoginInfo();
+    login.init("chrome://retero", null, scope, "api", secretValue, "", "");
+    if (current) {
+      Services.logins.modifyLogin(current, login);
+    } else if (typeof Services.logins.addLoginAsync === "function") {
+      await Services.logins.addLoginAsync(login);
+    } else {
+      Services.logins.addLogin(login);
+    }
   }
 
   findSavedSecret(providerId, baseUrl, settingsObj = null) {
@@ -374,6 +476,9 @@ class ReadingView {
     this.button("›", this.figureControls, () => this.stepFigure(1), "rt-btn-ghost").setAttribute("aria-label", "下一张图表");
     this.toggleCapPageBtn = this.button("看图注", this.figureControls, () => this.toggleFigureOrCaptionPage(), "rt-btn-ghost");
     this.toggleCapPageBtn.hidden = true;
+    this.captionBtn = this.button("译图注", this.figureControls, () => this.toggleCaptionPopover(), "rt-btn-ghost");
+    this.captionBtn.disabled = true;
+    this.captionBtn.title = "当前图表暂无可识别图注";
 
     // Native PDF zoom & paragraph-locate controls
     this.pdfControls = this.el("div", "", bar, "rt-aside-controls");
@@ -392,6 +497,21 @@ class ReadingView {
     this.button("定位本段", this.pdfControls, () => {
       if (this.active) this.reader.navigate({ pageIndex: this.active.pageIndex });
     }, "rt-btn-ghost");
+
+    // Lightweight caption popover inside right pane
+    this.captionPopover = this.el("div", "", this.aside, "rt-caption-popover");
+    this.captionPopover.hidden = true;
+    const popHead = this.el("div", "", this.captionPopover, "rt-caption-pop-head");
+    this.captionTitleEl = this.el("strong", "图注", popHead, "rt-caption-pop-title");
+    const popActions = this.el("div", "", popHead, "rt-caption-pop-actions");
+    this.captionTransBtn = this.button("译", popActions, () => {
+      if (this.activeFigure?.caption) return this.translateCaption(this.activeFigure, this.captionZhEl, true);
+    }, "rt-btn-subtle");
+    this.button("×", popActions, () => {
+      this.captionPopover.hidden = true;
+    }, "rt-btn-ghost").setAttribute("aria-label", "关闭图注弹层");
+    this.captionEnEl = this.el("p", "", this.captionPopover, "rt-caption-en");
+    this.captionZhEl = this.el("p", "", this.captionPopover, "rt-caption-zh");
 
     // Original PDF transparent hole (always active, natively scrollable & zoomable)
     this.pdfFrame = this.el("div", "", this.aside, "rt-pdf-frame");
@@ -776,8 +896,60 @@ class ReadingView {
     this.showingCaptionPage = false;
     if (this.figureSelect) this.figureSelect.value = key;
     this.updateCapPageToggleButton();
+    this.updateCaptionControls();
     if (navigate && this.reader?.navigate) {
       this.reader.navigate({ pageIndex: fig.pageIndex });
+    }
+  }
+
+  updateCaptionControls() {
+    if (!this.captionBtn) return;
+    const fig = this.activeFigure;
+    const hasCaption = !!fig?.caption?.trim();
+    this.captionBtn.disabled = !hasCaption;
+    this.captionBtn.title = hasCaption ? "查看并翻译当前图注" : "当前图表暂无可识别图注";
+    if (!hasCaption) {
+      if (this.captionPopover) this.captionPopover.hidden = true;
+      return;
+    }
+    if (this.captionPopover && !this.captionPopover.hidden) {
+      this.renderCaptionPopoverContent(fig);
+    }
+  }
+
+  renderCaptionPopoverContent(fig) {
+    if (!fig?.caption) return;
+    this.captionTitleEl.textContent = fig.label || "图注";
+    this.captionEnEl.textContent = fig.caption;
+    const cached = this.cache[this.translationKey({ text: fig.caption })];
+    if (cached) {
+      this.captionZhEl.textContent = cached;
+      this.captionZhEl.hidden = false;
+      this.captionZhEl.classList.remove("rt-zh-loading", "rt-zh-error");
+      if (this.captionTransBtn) this.captionTransBtn.textContent = "重译";
+    } else {
+      this.captionZhEl.textContent = "";
+      this.captionZhEl.hidden = true;
+      if (this.captionTransBtn) this.captionTransBtn.textContent = "译";
+    }
+  }
+
+  async toggleCaptionPopover() {
+    const fig = this.activeFigure;
+    if (!fig?.caption?.trim()) {
+      this.setStatus("当前图表暂无可识别图注");
+      return;
+    }
+    if (!this.captionPopover) return;
+    const opening = this.captionPopover.hidden;
+    this.captionPopover.hidden = !opening;
+    if (!opening) return;
+    this.renderCaptionPopoverContent(fig);
+    if (!this.cache[this.translationKey({ text: fig.caption })]) {
+      await this.translateCaption(fig, this.captionZhEl, false);
+      if (this.captionTransBtn && this.cache[this.translationKey({ text: fig.caption })]) {
+        this.captionTransBtn.textContent = "重译";
+      }
     }
   }
 
@@ -1175,6 +1347,54 @@ class ReadingView {
     return this.overlayPageIndex ?? Math.max(0, (this.pdfWindow?.PDFViewerApplication?.pdfViewer?.currentPageNumber || 1) - 1);
   }
 
+  async runBatch(items, { onProgress, onItemSuccess, onFinished }) {
+    this.batch = true;
+    this.stop = false;
+    if (this.stopBtn) this.stopBtn.hidden = false;
+    let okCount = 0;
+    let failCount = 0;
+    let consecutiveFails = 0;
+    let fatalReason = "";
+    try {
+      for (let i = 0; i < items.length; i++) {
+        if (this.stop || this.cancelled) break;
+        const p = items[i];
+        onProgress?.(i, items.length, p);
+        try {
+          await this.translate(p, true);
+          okCount++;
+          consecutiveFails = 0;
+          onItemSuccess?.(p);
+        } catch (e) {
+          if (e?.name === "AbortError" || this.stop || this.cancelled) break;
+          failCount++;
+          consecutiveFails++;
+          if (ReteroCore.isFatalBatchError(e)) {
+            fatalReason = e.message;
+            break;
+          }
+          if (consecutiveFails >= 3) {
+            fatalReason = `连续失败 ${consecutiveFails} 段，已停止（${e.message}）`;
+            break;
+          }
+        }
+      }
+      if (this.stop || this.cancelled) {
+        this.setStatus(`已停止（成功 ${okCount} / 失败 ${failCount}，已完成部分已缓存）`);
+      } else if (fatalReason) {
+        this.setStatus(`已停止：${fatalReason}（成功 ${okCount} / 失败 ${failCount}）`, "error");
+      } else if (failCount > 0) {
+        this.setStatus(`成功 ${okCount} / 失败 ${failCount}，可再次点击重试失败段`, "error");
+      } else {
+        onFinished?.(okCount);
+      }
+      return { okCount, failCount, fatalReason };
+    } finally {
+      this.batch = false;
+      if (this.stopBtn) this.stopBtn.hidden = true;
+    }
+  }
+
   async translateCurrentPDFPage() {
     if (this.batch || this.busy) throw new Error("已有翻译任务正在运行。");
     const curPageIdx = this.getVisibleOverlayPageIndex();
@@ -1188,23 +1408,13 @@ class ReadingView {
     if (!todo.length) {
       this.renderPDFOverlays();
       this.setStatus(`第 ${curPageIdx + 1} 页已全部翻译`);
-      return;
+      return { okCount: 0, failCount: 0, fatalReason: "" };
     }
-    this.batch = true;
-    this.stop = false;
-    if (this.stopBtn) this.stopBtn.hidden = false;
-    try {
-      for (let i = 0; i < todo.length; i++) {
-        if (this.stop || this.cancelled) break;
-        this.setStatus(`正在翻译第 ${curPageIdx + 1} 页 (${i + 1}/${todo.length})`, "busy");
-        await this.translate(todo[i], true);
-        this.renderPDFOverlays();
-      }
-      this.setStatus(this.stop ? "已停止" : `第 ${curPageIdx + 1} 页翻译完成`);
-    } finally {
-      this.batch = false;
-      if (this.stopBtn) this.stopBtn.hidden = true;
-    }
+    return this.runBatch(todo, {
+      onProgress: (i, total) => this.setStatus(`正在翻译第 ${curPageIdx + 1} 页 (${i + 1}/${total})`, "busy"),
+      onItemSuccess: () => this.renderPDFOverlays(),
+      onFinished: (okCount) => this.setStatus(`第 ${curPageIdx + 1} 页翻译完成（成功 ${okCount} 段）`)
+    });
   }
 
   setVisible(visible) {
@@ -1239,15 +1449,58 @@ class ReadingView {
     this.pdfPercent.value = String(Math.round(this.pdfViewer.currentScale * 100));
   }
 
+  async waitRetryDelay(realm, delayMs, signal) {
+    if (delayMs <= 0) return;
+    if (signal?.aborted) throw new (realm.DOMException || Error)("Aborted", "AbortError");
+    await new Promise((resolve, reject) => {
+      let timer = null;
+      const onAbort = () => {
+        if (timer != null) realm.clearTimeout(timer);
+        signal?.removeEventListener?.("abort", onAbort);
+        reject(new (realm.DOMException || Error)("Aborted", "AbortError"));
+      };
+      signal?.addEventListener?.("abort", onAbort, { once: true });
+      timer = realm.setTimeout(() => {
+        signal?.removeEventListener?.("abort", onAbort);
+        resolve();
+      }, delayMs);
+    });
+  }
+
   async fetchWithRetry(realm, url, options, controller) {
+    const retryable = new Set([429, 500, 502, 503, 504]);
+    const maxRetries = 3;
     let response = await realm.fetch(url, options);
-    if (!response.ok && [429, 502, 503].includes(response.status) && !controller.signal.aborted) {
-      await new Promise((r) => realm.setTimeout(r, 900));
-      if (!controller.signal.aborted) {
-        response = await realm.fetch(url, options);
-      }
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      if (response.ok || !retryable.has(response.status) || controller.signal.aborted) break;
+      const retryAfter = ReteroCore.parseRetryAfterMs(response.headers?.get?.("Retry-After"));
+      const delayMs = retryAfter !== null ? retryAfter : Math.min(10000, 900 * Math.pow(2, attempt));
+      await this.waitRetryDelay(realm, delayMs, controller.signal);
+      if (controller.signal.aborted) break;
+      response = await realm.fetch(url, options);
     }
     return response;
+  }
+
+  async readResponsePayload(response) {
+    if (typeof response?.text === "function") {
+      try {
+        const rawText = await response.text();
+        if (!rawText) return { data: null, rawText: "" };
+        try {
+          return { data: JSON.parse(rawText), rawText };
+        } catch (_) {
+          return { data: null, rawText };
+        }
+      } catch (_) {}
+    }
+    if (typeof response?.json === "function") {
+      try {
+        const data = await response.json();
+        return { data, rawText: "" };
+      } catch (_) {}
+    }
+    return { data: null, rawText: "" };
   }
 
   async performTranslation(text, context, controller, realm, overrideCfg = null, overrideSecret = null) {
@@ -1259,7 +1512,7 @@ class ReadingView {
       if (typeof overrideSecret === "string" && overrideSecret.trim()) {
         secret = overrideSecret.trim();
       } else {
-        secret = this.findSavedSecret(meta.id, s.base || meta.defaultBase, s);
+        secret = await this.getSecret(meta.id, s.base || meta.defaultBase, s);
       }
       if (!secret && !isLocalOpenAI) {
         if (!overrideCfg && this.root) this.settings(meta.id);
@@ -1280,7 +1533,7 @@ class ReadingView {
     });
     const outputs = [];
     for (const req of requests) {
-      if (controller.signal.aborted) throw new realm.DOMException("Aborted", "AbortError");
+      if (controller.signal.aborted) throw new (realm.DOMException || Error)("Aborted", "AbortError");
       const response = await this.fetchWithRetry(
         realm,
         req.url,
@@ -1288,9 +1541,21 @@ class ReadingView {
         controller
       );
       const status = typeof response.status === "number" ? response.status : (response.ok ? 200 : 500);
-      const data = response.ok ? await response.json() : null;
-      const parsed = ReteroCore.parseProviderResponse(meta, status, data);
-      outputs.push(parsed.text);
+      const { data, rawText } = await this.readResponsePayload(response);
+      try {
+        const parsed = ReteroCore.parseProviderResponse(meta, status, data);
+        outputs.push(parsed.text);
+      } catch (err) {
+        if (!response.ok) {
+          const detailRaw = data?.error?.message || data?.message || data?.error_msg || rawText || "";
+          const detail = ReteroCore.sanitizeErrorText(detailRaw, [secret, s.appId], 200);
+          if (detail && !err.message.includes(detail)) {
+            err = new Error(`${err.message}（${detail}）`);
+          }
+          err.status = status;
+        }
+        throw err;
+      }
     }
     return outputs.length === 1 ? outputs[0] : ReteroCore.joinTranslatedChunks(outputs);
   }
@@ -1311,12 +1576,14 @@ class ReadingView {
 
     const realm = Zotero.getMainWindow();
     const controller = new realm.AbortController();
-    this.request = controller;
+    this.activeRequests.add(controller);
     const timeout = realm.setTimeout(() => controller.abort(), 120000);
-    entry.zh.textContent = "正在翻译…";
-    entry.zh.hidden = false;
-    entry.zh.classList?.add?.("rt-zh-loading");
-    entry.zh.classList?.remove?.("rt-zh-error");
+    if (entry?.zh) {
+      entry.zh.textContent = "正在翻译…";
+      entry.zh.hidden = false;
+      entry.zh.classList?.add?.("rt-zh-loading");
+      entry.zh.classList?.remove?.("rt-zh-error");
+    }
     this.busy = true;
 
     try {
@@ -1328,47 +1595,57 @@ class ReadingView {
         .join("\n");
       const result = await this.performTranslation(p.text, context, controller, realm);
       this.cache[key] = result;
-      entry.zh.textContent = result;
-      entry.zh.classList?.remove?.("rt-zh-loading", "rt-zh-error");
-      entry.node?.classList?.add?.("has-zh");
-      if (entry.transBtn) entry.transBtn.textContent = "重译";
+      if (entry?.zh) {
+        entry.zh.textContent = result;
+        entry.zh.classList?.remove?.("rt-zh-loading", "rt-zh-error");
+      }
+      entry?.node?.classList?.add?.("has-zh");
+      if (entry?.transBtn) entry.transBtn.textContent = "重译";
       await this.save();
     } catch (e) {
-      entry.zh.textContent = e.name === "AbortError" ? "翻译已停止或超时，可重试。" : e.message;
-      entry.zh.classList?.remove?.("rt-zh-loading");
-      entry.zh.classList?.add?.("rt-zh-error");
+      if (entry?.zh) {
+        entry.zh.textContent = e.name === "AbortError" ? "翻译已停止或超时，可重试。" : e.message;
+        entry.zh.classList?.remove?.("rt-zh-loading");
+        entry.zh.classList?.add?.("rt-zh-error");
+      }
       throw e;
     } finally {
       realm.clearTimeout(timeout);
       this.busy = false;
-      this.request = null;
+      this.activeRequests.delete(controller);
     }
   }
 
-  async translateCaption(fig, zhEl) {
+  async translateCaption(fig, zhEl, force = false) {
     if (!fig?.caption) return;
     const key = this.translationKey({ text: fig.caption });
-    if (this.cache[key]) {
+    if (!force && this.cache[key]) {
       zhEl.textContent = this.cache[key];
       zhEl.hidden = false;
+      zhEl.classList?.remove?.("rt-zh-loading", "rt-zh-error");
       return;
     }
     const realm = Zotero.getMainWindow();
     const controller = new realm.AbortController();
-    this.request = controller;
+    this.activeRequests.add(controller);
     const timeout = realm.setTimeout(() => controller.abort(), 120000);
     zhEl.textContent = "正在翻译图注…";
     zhEl.hidden = false;
+    zhEl.classList?.add?.("rt-zh-loading");
+    zhEl.classList?.remove?.("rt-zh-error");
     try {
       const result = await this.performTranslation(fig.caption, "", controller, realm);
       this.cache[key] = result;
       zhEl.textContent = result;
+      zhEl.classList?.remove?.("rt-zh-loading", "rt-zh-error");
       await this.save();
     } catch (e) {
-      zhEl.textContent = e.message;
+      zhEl.textContent = e.name === "AbortError" ? "图注翻译已停止或超时。" : e.message;
+      zhEl.classList?.remove?.("rt-zh-loading");
+      zhEl.classList?.add?.("rt-zh-error");
     } finally {
       realm.clearTimeout(timeout);
-      this.request = null;
+      this.activeRequests.delete(controller);
     }
   }
 
@@ -1386,40 +1663,29 @@ class ReadingView {
     // Prioritize from the currently reading paragraph downward, then wrap around
     const startIdx = Math.max(0, allTodo.indexOf(this.active));
     const ordered = [...allTodo.slice(startIdx), ...allTodo.slice(0, startIdx)];
-    const pendingCount = ordered.filter((p) => !this.cache[this.translationKey(p)]).length;
-    if (!pendingCount) {
+    const pending = ordered.filter((p) => !this.cache[this.translationKey(p)]);
+    if (!pending.length) {
       this.refreshTranslationsView();
       this.setStatus("当前引擎已全部缓存译文");
-      return;
+      return { okCount: 0, failCount: 0, fatalReason: "" };
     }
 
     const confirmText = meta.free
-      ? `将使用 ${meta.shortName} 从当前阅读位置起翻译 ${pendingCount} 个未译正文段（已跳过参考文献与已缓存段落）。免费接口存在限额/频率限制，是否开始？`
-      : `将使用 ${meta.shortName} 翻译 ${pendingCount} 个未译正文段（已自动跳过参考文献与公式），并按服务商规则计费。是否开始？`;
+      ? `将使用 ${meta.shortName} 从当前阅读位置起翻译 ${pending.length} 个未译正文段（已跳过参考文献与已缓存段落）。免费接口存在限额/频率限制，是否开始？`
+      : `将使用 ${meta.shortName} 翻译 ${pending.length} 个未译正文段（已自动跳过参考文献与公式），并按服务商规则计费。是否开始？`;
     if (!this.win.confirm(confirmText)) return;
 
-    this.batch = true;
-    this.stop = false;
-    if (this.stopBtn) this.stopBtn.hidden = false;
-    try {
-      let done = 0;
-      for (let i = 0; i < ordered.length; i++) {
-        if (this.stop || this.cancelled) break;
-        const p = ordered[i];
-        if (this.cache[this.translationKey(p)]) {
-          await this.translate(p, true);
-          continue;
-        }
-        done++;
-        this.setStatus(`翻译中 ${done}/${pendingCount}（${meta.shortName}）`, "busy");
-        await this.translate(p, true);
-        if (this.viewMode === "pdf-overlay") this.renderPDFOverlays();
-      }
-      this.setStatus(this.stop ? "已停止，已完成部分已缓存" : "全文翻译完成");
-    } finally {
-      this.batch = false;
-      if (this.stopBtn) this.stopBtn.hidden = true;
+    for (const p of ordered) {
+      if (this.cache[this.translationKey(p)]) await this.translate(p, true);
     }
+
+    return this.runBatch(pending, {
+      onProgress: (i, total) => this.setStatus(`翻译中 ${i + 1}/${total}（${meta.shortName}）`, "busy"),
+      onItemSuccess: () => {
+        if (this.viewMode === "pdf-overlay") this.renderPDFOverlays();
+      },
+      onFinished: (okCount) => this.setStatus(`全文翻译完成（成功 ${okCount} 段）`)
+    });
   }
 
   settings(initialProviderId = null) {
@@ -1581,7 +1847,8 @@ class ReadingView {
           provider: meta.id,
           base: base.value.trim() || meta.defaultBase || "",
           model: meta.auth === "key_model" ? model.value.trim() : "",
-          appId: meta.auth === "appid_secret" ? appId.value.trim() : ""
+          appId: meta.auth === "appid_secret" ? appId.value.trim() : "",
+          legacyCredentialOrigins: old.legacyCredentialOrigins || {}
         };
         const out = await this.performTranslation(
           "Single-cell analysis reveals distinct cellular states.",
@@ -1625,23 +1892,17 @@ class ReadingView {
           if (!cleanModel) throw new Error("请填写模型名称。");
         }
         if (meta.auth !== "none" && api.value.trim()) {
-          const { nsLoginInfo } = ChromeUtils.importESModule("resource://gre/modules/LoginInfo.sys.mjs");
-          const scope = ReteroCore.credentialScope(meta.id, cleanBase || meta.defaultBase || "");
-          if (!scope) throw new Error("接口地址无效，无法保存密钥。");
-          const current = Services.logins.findLogins("chrome://retero", null, scope).find((x) => x.username === "api");
-          const login = new nsLoginInfo();
-          login.init("chrome://retero", null, scope, "api", api.value.trim(), "", "");
-          if (current) Services.logins.modifyLogin(current, login);
-          else await Services.logins.addLoginAsync(login);
+          await this.setSecret(meta.id, cleanBase || meta.defaultBase || "", api.value.trim());
         }
 
         const resolvedBase = cleanBase || meta.defaultBase || "";
         const resolvedModel = meta.auth === "key_model" ? cleanModel : "";
         const resolvedAppId = meta.auth === "appid_secret" ? cleanAppId : "";
-        const nextProviders = {
-          ...(old.providers || {}),
-          [meta.id]: { base: resolvedBase, model: resolvedModel, appId: resolvedAppId }
-        };
+        const nextProviders = ReteroCore.mergeProviderDrafts(old.providers, drafts, meta.id, {
+          base: resolvedBase,
+          model: resolvedModel,
+          appId: resolvedAppId
+        });
 
         Zotero.Prefs.set(
           "retero.settings",
@@ -1685,6 +1946,18 @@ class ReadingView {
       ["3. 9 种翻译引擎与快捷切换", [
         "顶部工具栏可直接一键切换已配置的翻译引擎，各引擎的接口地址与模型独立记忆、互不覆盖。",
         "OpenAI 兼容接口内置硅基流动、通义千问、智谱 GLM、Kimi 与本地 Ollama（localhost 免密）快捷预设，设置内支持一键测试连接。"
+      ]],
+      ["4. 联网与计费（9 种翻译服务）", [
+        "MyMemory（免费免密）：请求 api.mymemory.translated.net，免费（匿名约每日 5,000 字符、单次最多 500 字节，按公网 IP 共享额度）。",
+        "Google 翻译（非官方免费）：请求 translate.googleapis.com，免费（非官方公开接口，高频请求可能受限）。",
+        "百度翻译开放平台：请求 fanyi-api.baidu.com，需 APP ID + 密钥；个人标准版有每月免费字符额度，超出按字符计费。",
+        "有道智云文本翻译：请求 openapi.youdao.com，需应用 ID + 密钥；新账户通常含体验金，按字符计费。",
+        "DeepL API：:fx 密钥请求 api-free.deepl.com，正式密钥请求 api.deepl.com；Free 版有每月免费字符额度，Pro 版按字符计费。",
+        "DeepSeek：请求 api.deepseek.com（或自定义地址），需 API Key，按 token 计费。",
+        "OpenAI 及兼容接口：默认请求 api.openai.com，或用户填写的硅基流动 / 通义千问 / 智谱 / Kimi / 本地 localhost Ollama；除本地模型外通常按 token 计费。",
+        "Google Gemini：请求 generativelanguage.googleapis.com，需 API Key，按 Google AI 规则计费。",
+        "Anthropic Claude：请求 api.anthropic.com，需 API Key，按 token 计费。",
+        "本地处理说明：PDF 解析、渲染与寻图均在本地完成，不会上传整份 PDF；仅发送待译文本（大模型附带相邻段落语境）。"
       ]]
     ];
 
@@ -1706,7 +1979,11 @@ class ReadingView {
     this.cancelled = true;
     this.stop = true;
     this.win?.clearTimeout?.(this._scrollFigTimer);
-    this.request?.abort();
+    if (this._onUnload) {
+      this.reader?._iframeWindow?.removeEventListener?.("unload", this._onUnload);
+      this._onUnload = null;
+    }
+    this.abortAllRequests();
     this.clearPDFOverlays();
     const pdoc = this.pdfWindow?.document;
     pdoc?.getElementById("rt-pdf-overlay-style")?.remove();
@@ -1716,8 +1993,8 @@ class ReadingView {
     }
     this.observer?.disconnect();
     this.layoutObserver?.disconnect();
-    this.doc.body.classList.remove("retero-open", "retero-open-pdf");
-    for (const key of ["--rt-pdf-left", "--rt-pdf-top"]) this.doc.body.style.removeProperty(key);
+    this.doc?.body?.classList?.remove("retero-open", "retero-open-pdf");
+    for (const key of ["--rt-pdf-left", "--rt-pdf-top"]) this.doc?.body?.style?.removeProperty(key);
     this.root?.remove();
     this.style?.remove();
   }

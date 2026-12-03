@@ -29,4 +29,7 @@ function install() {}
 function uninstall() {}
 
 function onMainWindowLoad({ window }) { ReteroScope?.Retero?.addMenu(window); }
-function onMainWindowUnload({ window }) { window.document.getElementById("retero-tools-menu")?.remove(); }
+function onMainWindowUnload({ window }) {
+  window.document.getElementById("retero-tools-menu")?.remove();
+  ReteroScope?.Retero?.onMainWindowUnload?.(window);
+}

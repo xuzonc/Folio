@@ -470,6 +470,7 @@
 
 /* Right Pane: Figure Studio + Optional Original PDF */
 .rt-aside {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -760,4 +761,55 @@
   background: rgba(255, 253, 248, 0.15);
   color: transparent;
   border: 1px dashed rgba(61, 90, 128, 0.4);
+}
+
+.rt-caption-popover {
+  position: absolute;
+  top: 44px;
+  right: 12px;
+  width: min(380px, calc(100% - 24px));
+  max-height: 55%;
+  overflow: auto;
+  z-index: 20;
+  background: rgba(250, 247, 240, 0.98);
+  border: 1px solid var(--rt-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(43, 42, 39, 0.16);
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--rt-ink);
+}
+
+.rt-caption-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--rt-border);
+}
+
+.rt-caption-pop-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rt-caption-pop-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rt-caption-en {
+  margin: 0 0 8px;
+  color: var(--rt-muted);
+  font-size: 12.5px;
+}
+
+.rt-caption-zh {
+  margin: 0;
+  color: var(--rt-ink);
+  font-size: 13.5px;
 }

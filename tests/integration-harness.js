@@ -107,10 +107,12 @@
     view.root.querySelector("dialog[open]").close();
     await wait(() => !view.root.querySelector("dialog"));
 
-    // Help dialog
+    // Help dialog (includes network & billing section)
     view.help();
-    check("Help user-guide dialog opens", view.root.querySelector("dialog[open]")?.open);
-    view.root.querySelector("dialog[open]").close();
+    const helpDialog = view.root.querySelector("dialog[open]");
+    check("Help user-guide dialog opens", helpDialog?.open);
+    check("Help dialog includes network and billing section", helpDialog.textContent.includes("联网与计费") && helpDialog.textContent.includes("api.mymemory.translated.net"));
+    helpDialog.close();
     await wait(() => !view.root.querySelector("dialog"));
 
     // Real/long academic paper check
@@ -142,6 +144,13 @@
     if (paperView.figures.length) {
       await paperView.showFigure(paperView.figures[0].key, true);
       check("Figure selector updates active figure", paperView.activeFigure?.key === paperView.figures[0].key);
+      check("Caption translate button exists in right toolbar", !!paperView.captionBtn);
+      if (paperView.figures[0].caption) {
+        paperView.captionPopover.hidden = false;
+        paperView.renderCaptionPopoverContent(paperView.figures[0]);
+        check("Caption popover displays figure caption", !paperView.captionPopover.hidden && paperView.captionEnEl.textContent.includes(paperView.figures[0].caption.slice(0, 20)));
+        paperView.captionPopover.hidden = true;
+      }
     }
 
     // Test paragraph-to-figure auto matching
@@ -190,8 +199,16 @@
       rightWidth: paperView.aside.getBoundingClientRect().width
     };
 
+    paperReader.close();
+    await wait(() => !ReteroScope.Retero.views.has(paperReader));
+    check("Closing paper tab destroys its view", paperView.cancelled && ReteroScope.Retero.views.size === 1);
+
+    reader.close();
+    await wait(() => ReteroScope.Retero.views.size === 0);
+    check("Closing all reader tabs clears Retero.views to 0", ReteroScope.Retero.views.size === 0);
+
     ReteroScope.Retero.shutdown();
-    check("Shutdown removes plugin toolbar button", !reader._iframeWindow.document.querySelector("[data-retero-button]"));
+    check("Shutdown removes plugin toolbar buttons", ReteroScope.Retero.buttons.size === 0);
     check("Shutdown removes menu", !win.document.getElementById("retero-tools-menu"));
     check("Shutdown restores original PDF layout", !paperView.doc.body.classList.contains("retero-open") && !paperView.doc.body.classList.contains("retero-open-pdf"));
     results.pass = true;

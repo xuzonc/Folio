@@ -1911,6 +1911,78 @@
     return { text: out };
   }
 
+  function sanitizeErrorText(text, secrets = [], maxLen = 200) {
+    let out = String(text || "").replace(/\s+/g, " ").trim();
+    if (!out) return "";
+    for (const sec of Array.isArray(secrets) ? secrets : [secrets]) {
+      const s = typeof sec === "string" ? sec.trim() : "";
+      if (s && s.length >= 4) out = out.split(s).join("***");
+    }
+    out = out
+      .replace(/(Bearer\s+)[A-Za-z0-9._-]{6,}/gi, "$1***")
+      .replace(/\bsk-[A-Za-z0-9_-]{6,}/g, "sk-***")
+      .replace(/\bAIza[0-9A-Za-z_-]{12,}/g, "AIza***")
+      .replace(/([?&](?:key|api_key|apikey|appid|appkey|secret|sign|salt)=)[^&\s"']+/gi, "$1***");
+    if (maxLen > 0 && out.length > maxLen) return out.slice(0, maxLen) + "…";
+    return out;
+  }
+
+  function parseRetryAfterMs(headerValue, now = Date.now()) {
+    if (headerValue == null) return null;
+    const raw = String(headerValue).trim();
+    if (!raw) return null;
+    if (/^\d+(?:\.\d+)?$/.test(raw)) {
+      const ms = Math.round(Number(raw) * 1000);
+      return Number.isFinite(ms) && ms >= 0 ? Math.min(10000, ms) : null;
+    }
+    const ts = Date.parse(raw);
+    if (!Number.isNaN(ts)) {
+      return Math.min(10000, Math.max(0, ts - now));
+    }
+    return null;
+  }
+
+  function isFatalBatchError(err) {
+    if (!err) return false;
+    if (err.name === "AbortError") return true;
+    if (err.status === 401 || err.status === 403) return true;
+    const msg = String(err.message || err);
+    if (/\bHTTP\s*(401|403)\b/i.test(msg)) return true;
+    if (/请先保存.*密钥|请先填写.*应用 ID|请完善.*接口与模型/i.test(msg)) return true;
+    if (/额度已用尽|额度不足|超出.*额度|余额不足|每日免费额度|insufficient_quota|quota[_\s-]*exceeded|exceeded.*quota|billing/i.test(msg)) return true;
+    return false;
+  }
+
+  function mergeProviderDrafts(oldProviders, drafts, activeId, activeConfig) {
+    const next = {};
+    for (const [k, v] of Object.entries(oldProviders || {})) {
+      if (v && typeof v === "object") {
+        next[k] = {
+          base: String(v.base || "").trim(),
+          model: String(v.model || "").trim(),
+          appId: String(v.appId || "").trim()
+        };
+      }
+    }
+    for (const [k, v] of Object.entries(drafts || {})) {
+      if (v && typeof v === "object") {
+        next[k] = {
+          base: String(v.base || "").trim(),
+          model: String(v.model || "").trim(),
+          appId: String(v.appId || "").trim()
+        };
+      }
+    }
+    if (activeId && activeConfig) {
+      next[activeId] = {
+        base: String(activeConfig.base || "").trim(),
+        model: String(activeConfig.model || "").trim(),
+        appId: String(activeConfig.appId || "").trim()
+      };
+    }
+    return next;
+  }
+
   const api = {
     VERSION,
     SYSTEM_PROMPT,
@@ -1954,7 +2026,11 @@
     youdaoInput,
     sha256Hex,
     buildProviderRequests,
-    parseProviderResponse
+    parseProviderResponse,
+    sanitizeErrorText,
+    parseRetryAfterMs,
+    isFatalBatchError,
+    mergeProviderDrafts
   };
   root.ReteroCore = api;
   if (typeof module !== "undefined") module.exports = api;

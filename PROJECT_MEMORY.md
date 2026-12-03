@@ -9,7 +9,7 @@
   - **审计清理**：修复快捷切换引擎时旧 `renderFigureCaption` 空引用报错、自定义域名密钥检查参数遗漏、首次点 `−/+` 缩放 `pdfViewer` 未初始化及 `settings` 保存遗漏 `legacyCredentialOrigins`，清理约 280 行历史冗余死代码。
 - **图表**：编号图注优先匹配，先找符合栏位和邻近关系的同页图块，再尝试上一页较大的图块。扩展裁剪尝试保留面板和边缘标签，空白或失败时尝试其他候选或原生 SDT 裁剪，仍无法定位时提供原始 PDF。图页和图注页分离时分别标记。公开论文 Fig. 4、6、7 的图位于图注上一页，复测均恢复。
 - **翻译与外观**：9 种服务按类选择，各自保存接口、模型和应用 ID。OpenAI 兼容预设包括本机 Ollama。密钥按服务和网络来源存取，对当前旧设置的同来源密钥保留兼容。译文按服务、地址、模型和原文缓存。前端采用暖纸色（`#faf7f0`）+ 墨蓝强调色（`#3d5a80`）学术阅读风格：英文衬线（Iowan Old Style / Charter / Georgia，行高 1.7）、中文黑体（行高 1.9、两端对齐）、1.1em 段落间距、去竖线译文、磨砂顶栏及卡片阴影图表。
-- **验证**：Node 6 组测试（含 `tests/providers-adapter.test.cjs`）及 JS 语法检查通过；T2 重构后尚未重跑 XPI 打包与 Zotero 10.0.9 集成测试（计划于 T6 统一验证）。历史 0.6.7 合成 PDF 报告位于 `tests/reports/zotero-10.0.9-v0.6.7.json`；公开 14 页双栏论文历史基线位于 `tests/reports/zotero-10.0.9-v0.5.0-public.json`。
+- **验证**：Node 7 组测试（含新增 `tests/robustness.test.cjs`）及 4 个 JS 文件语法检查通过；T2/T3 修改后尚未重跑 XPI 打包与 Zotero 10.0.9 集成测试（计划于 T6 统一验证）。历史 0.6.7 合成 PDF 报告位于 `tests/reports/zotero-10.0.9-v0.6.7.json`；公开 14 页双栏论文历史基线位于 `tests/reports/zotero-10.0.9-v0.5.0-public.json`。
 - **边界**：翻译服务以模拟响应验证。扫描件需先 OCR。复杂跨多页图表和无图注的纯矢量图仍依赖原生 PDF 供核对。用户正式库和正式插件配置未用于本轮测试。
 - **复现与接手**：先读 `AGENTS.md`、`README.md` 和本节。按 README 运行包检查和隔离 Zotero 测试。后续如遇具体版面误判，先记录页码、SDT 块类别及坐标，再针对样例修正。
 
@@ -282,6 +282,31 @@
   - 重构前对旧 `performTranslation` 采集 9 引擎请求快照（固定 `Date.now`、`Math.random`、`randomUUID`），重构后逐字段比对 `url`、`method`、`headers`、`body`、`redirect` 全部 9/9 一致。
   - `node --check bootstrap.js && node --check content/core.js && node --check content/plugin.js` 与 6 组 Node 单测（`bootstrap.test.cjs`、`core.test.cjs`、`free-translation.test.cjs`、`providers-adapter.test.cjs`、`providers-and-sdt.test.cjs`、`translation.test.cjs`）全部通过（全部使用本地模拟数据，未联网）。
 - **未验证项**：本任务未执行 `scripts/build.py` 打包及真实 Zotero 10.0.9 集成测试（计划于 T6 统一运行）。
+
+
+## 2026-12-04：T3 健壮性修复、右栏译图注弹层与联网说明（0.6.7）
+
+- **用户需求**：按优化计划 T3 与用户决策完成健壮性修复：标签/主窗口关闭清理、批量容错、指数退避与 `Retry-After` 重试、服务端错误脱敏、多引擎 `drafts` 保存与旧来源兼容测试连接、多请求 `AbortController` 集合中止、Zotero `LoginManager` 核查与异步封装、右栏「译图注」小弹层，以及 `help()` 对话框“联网与计费”说明。
+- **LoginManager 核查结论**：只读检查 `/Applications/Zotero.app/Contents/Resources/omni.ja` 中的 `modules/LoginManager.sys.mjs`，确认 `findLogins(origin, formActionOrigin, httpRealm)` 仍可用（同步），同时存在 `async searchLoginsAsync(matchData)` 与 `async addLoginAsync(login)`（`modifyLogin` / `removeLogin` 仍为同步）。已在 `content/plugin.js` 封装 `getSecret` / `setSecret`（优先使用异步接口，并保留 `findLogins` / `addLogin` 同步回退）。
+- **主要修改文件与原因**：
+  - `bootstrap.js`：`onMainWindowUnload` 调用 `Retero.onMainWindowUnload(window)` 清理该窗口内关联的阅读视图。
+  - `content/core.js`：新增并导出 `sanitizeErrorText`（脱敏密钥并截断 200 字符）、`parseRetryAfterMs`（解析秒/日期并封顶 10s）、`isFatalBatchError`（识别 401/403、额度耗尽、缺配置、`AbortError`）、`mergeProviderDrafts`（合并保留多引擎 `drafts`）。
+  - `content/plugin.js`：
+    1. 注册 `Zotero.Notifier` `file/close` 观察者及 `reader._iframeWindow` `unload` 监听，标签/窗口关闭时调用 `closeView(reader)` 执行 `view.destroy()` 并从 `Retero.views` 移除；
+    2. 维护 `this.activeRequests`（`Set<AbortController>`），停止按钮与 `destroy()` 中调用 `abortAllRequests()`；
+    3. `fetchWithRetry` 对 429/500/502/503/504 最多重试 3 次（指数退避并遵守 `Retry-After`，最长 10s，支持 `AbortSignal` 立即中断），`performTranslation` 提取并脱敏服务端错误体前 200 字符；
+    4. 抽取 `runBatch` 统一 `translateAll` / `translateCurrentPDFPage` 容错：单段失败继续、致命错误立即停止、连续失败 3 段停止，结束提示 `成功 N / 失败 M，可再次点击重试失败段`；
+    5. 设置保存调用 `mergeProviderDrafts` 保留其他引擎 `drafts`，测试连接传入 `legacyCredentialOrigins`；
+    6. `buildAside()` 新增「译图注」按钮与 `.rt-caption-popover` 轻量弹层，复用缓存和 `translateCaption`，无图注时禁用；
+    7. `help()` 新增“4. 联网与计费（9 种翻译服务）”一节，与 `README.md` 保持一致。
+  - `content/reader.css`：为 `.rt-aside` 增加 `position: relative`，新增 `.rt-caption-popover` 相关样式。
+  - `tests/robustness.test.cjs`（新增）：模拟 `fetch` 覆盖重试退避、`Retry-After` 封顶、错误脱敏、批量容错分支、`drafts` 合并、`LoginManager` 异步封装与视图关闭清理。
+  - `tests/integration-harness.js`：增加 `help()` 联网与计费检查、右栏「译图注」按钮与弹层检查、关闭阅读标签后 `Retero.views.size` 回到 0 的检查。
+- **测试命令与结果**：
+  - `node --check bootstrap.js && node --check content/core.js && node --check content/plugin.js && node --check tests/integration-harness.js`：全部通过。
+  - `tests/*.test.cjs` 全部 7 组 Node 单测（`bootstrap.test.cjs`、`core.test.cjs`、`free-translation.test.cjs`、`providers-adapter.test.cjs`、`providers-and-sdt.test.cjs`、`robustness.test.cjs`、`translation.test.cjs`）：全部通过（模拟环境，未联网）。
+- **未验证项**：本任务未运行 `scripts/build.py` 打包及真实 Zotero 10.0.9 集成测试（留待 T6 统一验证）。
+
 
 
 
