@@ -9,7 +9,7 @@
   - **审计清理**：修复快捷切换引擎时旧 `renderFigureCaption` 空引用报错、自定义域名密钥检查参数遗漏、首次点 `−/+` 缩放 `pdfViewer` 未初始化及 `settings` 保存遗漏 `legacyCredentialOrigins`，清理约 280 行历史冗余死代码。
 - **图表**：编号图注优先匹配，先找符合栏位和邻近关系的同页图块，再尝试上一页较大的图块。扩展裁剪尝试保留面板和边缘标签，空白或失败时尝试其他候选或原生 SDT 裁剪，仍无法定位时提供原始 PDF。图页和图注页分离时分别标记。公开论文 Fig. 4、6、7 的图位于图注上一页，复测均恢复。
 - **翻译与外观**：9 种服务按类选择，各自保存接口、模型和应用 ID。OpenAI 兼容预设包括本机 Ollama。密钥按服务和网络来源存取，对当前旧设置的同来源密钥保留兼容。译文按服务、地址、模型和原文缓存。前端采用暖纸色（`#faf7f0`）+ 墨蓝强调色（`#3d5a80`）学术阅读风格：英文衬线（Iowan Old Style / Charter / Georgia，行高 1.7）、中文黑体（行高 1.9、两端对齐）、1.1em 段落间距、去竖线译文、磨砂顶栏及卡片阴影图表。
-- **验证**：Node 5 组测试、JS 语法、XPI 归档和本机 Zotero 10.0.9 隔离测试（40/40，含无头截图核看）通过。合成 PDF 报告位于 `tests/reports/zotero-10.0.9-v0.6.7.json`；公开 14 页双栏论文历史基线位于 `tests/reports/zotero-10.0.9-v0.5.0-public.json`。
+- **验证**：Node 6 组测试（含 `tests/providers-adapter.test.cjs`）及 JS 语法检查通过；T2 重构后尚未重跑 XPI 打包与 Zotero 10.0.9 集成测试（计划于 T6 统一验证）。历史 0.6.7 合成 PDF 报告位于 `tests/reports/zotero-10.0.9-v0.6.7.json`；公开 14 页双栏论文历史基线位于 `tests/reports/zotero-10.0.9-v0.5.0-public.json`。
 - **边界**：翻译服务以模拟响应验证。扫描件需先 OCR。复杂跨多页图表和无图注的纯矢量图仍依赖原生 PDF 供核对。用户正式库和正式插件配置未用于本轮测试。
 - **复现与接手**：先读 `AGENTS.md`、`README.md` 和本节。按 README 运行包检查和隔离 Zotero 测试。后续如遇具体版面误判，先记录页码、SDT 块类别及坐标，再针对样例修正。
 
@@ -261,6 +261,28 @@
   - `grep -nE "1:1|对应图表|适应|180%|拖拽平移|原始 PDF|译图注" README.md`：确认 `1:1`、`对应图表`、`适应`、`180%`、`拖拽平移` 均无匹配；仅第 31 行包含「译图注（计划中，尚未实现）」及第 74 行包含普通名词「原始 PDF」。
   - 本任务仅修改文档，未改动 `content/`、`bootstrap.js`、`manifest.json`，未运行构建或 Zotero 集成测试。
 - **未验证项**：插件内 `help()` 对话框“联网与计费”补充将在 T3 执行。
+
+
+## 2026-12-04：T2 死代码清理与 Provider 适配器抽取（0.6.7）
+
+- **用户需求**：按优化计划 T2 清理旧版图表视图死代码与无用 CSS，合并 `credentialScope` 单一实现，并将 `performTranslation` 中 9 种翻译引擎的请求构造与响应解析抽离为纯函数适配器（保持请求行为与缓存结构不变，保留 `translateCaption` 与 `cropStore` 透传，不改版本号）。
+- **主要修改文件与原因**：
+  - `content/core.js`：
+    1. 新增纯函数 `buildProviderRequests(metaOrId, settings, text, context, secret, helpers)` 与 `parseProviderResponse(metaOrId, status, data)` 并导出；
+    2. 合并 `credentialScope(provider, base)`：统一回退 `meta.defaultBase` 并经 `validateHttpsUrl` 校验。行为说明：`localhost`/`127.0.0.1`/`[::1]` HTTP 返回 `${id}@${origin}`（与旧实现一致）；带路径 `base` 截取 `origin`（与旧实现一致，兼容已保存的 `legacyCredentialOrigins`）；非法地址或非本机 `http://` 统一返回 `""`（此前 `plugin.js` 使用 `new URL().origin` 会为 `http://example.com` 生成作用域、对无效 URL 回退 `meta.id`）；
+    3. 删除不再使用的 `parsePage` 与 `figuresFrom`。
+  - `content/plugin.js`：
+    1. `performTranslation` 收缩为配置/密钥校验 → `ReteroCore.buildProviderRequests` → 逐个 `fetchWithRetry` → `ReteroCore.parseProviderResponse` → `joinTranslatedChunks`；
+    2. 删除 `renderedFigures`、`figureZoom`、`figureFit`、`renderFigureImages`、`credentialScope`（改用 `ReteroCore.credentialScope` 并对空作用域做保护）；将初始 `this.rightMode` 由 `"figure"` 改为 `"pdf"`（保留 `rightMode` 属性以兼容 `tests/integration-harness.js`）；保留 `translateCaption` 与 `cropStore`（`figures` 字段原样透传读写）。
+  - `content/reader.css`：删除 13 个 `.rt-figure-*` 类（含滚动条选择器）及 `.rt-pdf-trans-nav` 类。
+  - `tests/core.test.cjs`：同步移除 `parsePage` 与 `figuresFrom` 断言。
+  - `tests/integration-harness.js`：将 `paperView.renderFigureImages(fig)` 替换为直接调用 `paperView.renderFullPageViaPDFJS(fig.pageIndex)`。
+  - `tests/providers-adapter.test.cjs`（新增）：全模拟数据覆盖 9 种引擎的请求快照、成功响应解析、HTTP/截断/额度/错误码异常解析，以及 `credentialScope` 边界用例。
+- **测试命令与结果**：
+  - 重构前对旧 `performTranslation` 采集 9 引擎请求快照（固定 `Date.now`、`Math.random`、`randomUUID`），重构后逐字段比对 `url`、`method`、`headers`、`body`、`redirect` 全部 9/9 一致。
+  - `node --check bootstrap.js && node --check content/core.js && node --check content/plugin.js` 与 6 组 Node 单测（`bootstrap.test.cjs`、`core.test.cjs`、`free-translation.test.cjs`、`providers-adapter.test.cjs`、`providers-and-sdt.test.cjs`、`translation.test.cjs`）全部通过（全部使用本地模拟数据，未联网）。
+- **未验证项**：本任务未执行 `scripts/build.py` 打包及真实 Zotero 10.0.9 集成测试（计划于 T6 统一运行）。
+
 
 
 

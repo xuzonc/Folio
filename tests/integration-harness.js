@@ -132,7 +132,8 @@
     if (expectedFigures) check("All expected numbered figures are identified", namedFigures.length === expectedFigures);
     const renderedFigures = [];
     for (const fig of paperView.figures.filter((figure) => !figure.key.startsWith("raw:"))) {
-      const images = await paperView.renderFigureImages(fig);
+      const fullPage = await paperView.renderFullPageViaPDFJS(fig.pageIndex);
+      const images = fullPage?.url ? [fullPage] : [];
       renderedFigures.push({ key: fig.key, page: fig.pageIndex + 1, captionPage: fig.captionPageIndex + 1 || undefined, estimated: fig.estimated, images: images.length });
     }
     results.figures = renderedFigures;

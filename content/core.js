@@ -136,9 +136,11 @@
   }
 
   function credentialScope(provider, base) {
-    if (!base) return provider;
+    const meta = getProviderMeta(provider);
+    const rawBase = (base || meta.defaultBase || "").trim();
+    if (!rawBase) return meta.id;
     try {
-      return provider + "@" + validateHttpsUrl(base).origin;
+      return `${meta.id}@${validateHttpsUrl(rawBase).origin}`;
     } catch (_) {
       return "";
     }
@@ -1475,96 +1477,6 @@
     return keys;
   }
 
-  // Legacy coordinate-based page parser (kept for pure Node unit test compatibility).
-  function parsePage(content, viewport, pageIndex) {
-    const w = viewport.width, h = viewport.height;
-    const items = content.items.filter((x) => x.str?.trim() && x.transform).map((x) => {
-      const p = viewport.convertToViewportPoint(x.transform[4], x.transform[5]);
-      const size = Math.max(1, Math.hypot(x.transform[2], x.transform[3]) * viewport.scale);
-      return { text: x.str.trim(), x: p[0], y: p[1] - size, w: Math.abs(x.width * viewport.scale), h: size };
-    }).filter((x) => x.y > h * 0.025 && x.y < h * 0.975);
-    const left = items.filter((x) => x.x < w * 0.45 && x.x + x.w < w * 0.53);
-    const right = items.filter((x) => x.x > w * 0.48 && x.x < w * 0.72);
-    const two = left.length >= 8 && right.length >= 8;
-    const bands = [[], [], []];
-    for (const x of items) {
-      const col = !two ? 0 : x.x < w * 0.45 && x.x + x.w > w * 0.57 ? 0 : x.x < w * 0.49 ? 1 : 2;
-      bands[col].push(x);
-    }
-    function linesOf(list) {
-      list.sort((a, b) => a.y - b.y || a.x - b.x);
-      const lines = [];
-      for (const x of list) {
-        let line = lines[lines.length - 1];
-        if (!line || Math.abs(x.y - line.y) > Math.max(2.5, x.h * 0.4)) {
-          line = { x: x.x, y: x.y, right: x.x + x.w, bottom: x.y + x.h, h: x.h, parts: [] };
-          lines.push(line);
-        }
-        line.parts.push(x);
-        line.x = Math.min(line.x, x.x);
-        line.right = Math.max(line.right, x.x + x.w);
-        line.bottom = Math.max(line.bottom, x.y + x.h);
-        line.h = Math.max(line.h, x.h);
-      }
-      for (const l of lines) {
-        l.parts.sort((a, b) => a.x - b.x);
-        l.text = l.parts.map((x) => x.text).join(" ").replace(/\s+([,.;:!?])/g, "$1");
-      }
-      return lines;
-    }
-    const groups = bands.map(linesOf);
-    let ordered = [];
-    if (!two) ordered = groups[0];
-    else {
-      let start = -Infinity;
-      for (const full of [...groups[0], { y: Infinity }]) {
-        for (const col of [1, 2]) ordered.push(...groups[col].filter((l) => l.y >= start && l.y < full.y).map((l) => ({ ...l, col })));
-        if (full.y !== Infinity) ordered.push({ ...full, col: 0 });
-        start = full.y;
-      }
-    }
-    const paragraphs = [];
-    let current = null, last = null;
-    for (const line of ordered) {
-      if (/^\d+$/.test(line.text) && (line.y > h * 0.92 || line.y < h * 0.06)) continue;
-      const gap = last ? line.y - last.bottom : 0;
-      const isCaption = !!captionID(line.text);
-      const heading = line.text.length < 100 && line.h > 13;
-      const boundary = !current || line.col !== last?.col || gap > line.h * 0.85 || gap < -line.h || isCaption || heading || current.heading ||
-        (line.x > (last?.x ?? 0) + line.h * 0.8 && /[.!?]$/.test(current.text));
-      if (boundary) {
-        current = {
-          id: `p${pageIndex}-${paragraphs.length}`,
-          pageIndex,
-          text: line.text,
-          heading,
-          rect: [line.x / w, line.y / h, line.right / w, line.bottom / h]
-        };
-        paragraphs.push(current);
-      } else {
-        current.text = joinText(current.text, line.text);
-        current.rect[0] = Math.min(current.rect[0], line.x / w);
-        current.rect[1] = Math.min(current.rect[1], line.y / h);
-        current.rect[2] = Math.max(current.rect[2], line.right / w);
-        current.rect[3] = Math.max(current.rect[3], line.bottom / h);
-      }
-      last = line;
-    }
-    return paragraphs.map((p) => ({ ...p, refs: references(p.text), captionID: captionID(p.text) }));
-  }
-
-  function figuresFrom(paragraphs) {
-    return paragraphs.filter((p) => p.captionID).map((p, i) => ({
-      key: `${p.captionID}-${p.pageIndex}-${i}`,
-      id: p.captionID,
-      pageIndex: p.pageIndex,
-      caption: p.text,
-      captionRect: p.rect,
-      crop: null,
-      manual: false
-    }));
-  }
-
   function validateHttpsUrl(base) {
     const url = new URL(base.trim());
     if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
@@ -1777,6 +1689,228 @@
     return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
 
+  async function buildProviderRequests(metaOrId, settings, text, context, secret, helpers = {}) {
+    const meta = typeof metaOrId === "string" ? getProviderMeta(metaOrId) : metaOrId;
+    const s = settings || {};
+    const now = typeof helpers.now === "function" ? helpers.now : () => Date.now();
+    const random = typeof helpers.random === "function" ? helpers.random : () => Math.random();
+    const cryptoObj = helpers.crypto || root.crypto || globalThis.crypto;
+    const randomUUID = typeof helpers.randomUUID === "function"
+      ? helpers.randomUUID
+      : () => (cryptoObj?.randomUUID ? cryptoObj.randomUUID() : String(now()) + random());
+    const calcMd5 = typeof helpers.md5 === "function" ? helpers.md5 : md5;
+    const calcSha256 = typeof helpers.sha256Hex === "function"
+      ? helpers.sha256Hex
+      : (input) => sha256Hex(input, cryptoObj);
+
+    if (meta.id === "mymemory") {
+      return splitTranslationText(text).map((chunk) => {
+        const url = new URL("https://api.mymemory.translated.net/get");
+        url.searchParams.set("q", chunk);
+        url.searchParams.set("langpair", "en|zh-CN");
+        return { url: url.href, init: { redirect: "error" } };
+      });
+    }
+
+    if (meta.id === "google_free") {
+      const base = validateHttpsUrl(s.base || meta.defaultBase).origin;
+      return splitByChars(text, 1800).map((chunk) => {
+        const url = new URL(base + "/translate_a/single");
+        url.searchParams.set("client", "gtx");
+        url.searchParams.set("sl", "en");
+        url.searchParams.set("tl", "zh-CN");
+        url.searchParams.set("dt", "t");
+        url.searchParams.set("q", chunk);
+        return { url: url.href, init: { redirect: "error" } };
+      });
+    }
+
+    if (meta.id === "baidu") {
+      const url = validateHttpsUrl(s.base || meta.defaultBase).href;
+      return splitByChars(text, 1500).map((chunk) => {
+        const salt = String(now()) + Math.floor(random() * 10000);
+        const sign = calcMd5(s.appId + chunk + salt + secret);
+        const body = new URLSearchParams({ q: chunk, from: "en", to: "zh", appid: s.appId, salt, sign }).toString();
+        return {
+          url,
+          init: {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body,
+            redirect: "error"
+          }
+        };
+      });
+    }
+
+    if (meta.id === "youdao") {
+      const url = validateHttpsUrl(s.base || meta.defaultBase).href;
+      const requests = [];
+      for (const chunk of splitByChars(text, 1500)) {
+        const salt = randomUUID();
+        const curtime = String(Math.floor(now() / 1000));
+        const signStr = s.appId + youdaoInput(chunk) + salt + curtime + secret;
+        const sign = await calcSha256(signStr);
+        const body = new URLSearchParams({
+          q: chunk,
+          from: "en",
+          to: "zh-CHS",
+          appKey: s.appId,
+          salt,
+          sign,
+          signType: "v3",
+          curtime
+        }).toString();
+        requests.push({
+          url,
+          init: {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body,
+            redirect: "error"
+          }
+        });
+      }
+      return requests;
+    }
+
+    if (meta.id === "deepl") {
+      return [{
+        url: deeplEndpoint(s.base, secret),
+        init: {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "DeepL-Auth-Key " + secret
+          },
+          body: JSON.stringify(deeplRequest(text)),
+          redirect: "error"
+        }
+      }];
+    }
+
+    if (meta.id === "gemini") {
+      return [{
+        url: geminiEndpoint(s.base || meta.defaultBase, s.model),
+        init: {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": secret
+          },
+          body: JSON.stringify(geminiRequest(text, context)),
+          redirect: "error"
+        }
+      }];
+    }
+
+    if (meta.id === "claude") {
+      return [{
+        url: claudeEndpoint(s.base || meta.defaultBase),
+        init: {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": secret,
+            "anthropic-version": "2023-06-01"
+          },
+          body: JSON.stringify(claudeRequest(s, text, context)),
+          redirect: "error"
+        }
+      }];
+    }
+
+    // DeepSeek / OpenAI-compatible (including SiliconFlow, Qwen, GLM, Kimi, Ollama)
+    const headers = { "Content-Type": "application/json" };
+    if (secret) headers.Authorization = "Bearer " + secret;
+    return [{
+      url: endpoint(s.base || meta.defaultBase),
+      init: {
+        method: "POST",
+        headers,
+        body: JSON.stringify(translationRequest(s, text, context)),
+        redirect: "error"
+      }
+    }];
+  }
+
+  function parseProviderResponse(metaOrId, status, data) {
+    const meta = typeof metaOrId === "string" ? getProviderMeta(metaOrId) : metaOrId;
+    const ok = status >= 200 && status < 300;
+
+    if (meta.id === "mymemory") {
+      if (!ok) throw new Error(`MyMemory 返回 HTTP ${status}，请稍后重试。`);
+      if (data?.quotaFinished || Number(data?.responseStatus) !== 200) {
+        throw new Error("MyMemory 暂不可用或每日免费额度已用尽，请切换其他翻译服务。");
+      }
+      const output = data?.responseData?.translatedText;
+      if (typeof output !== "string" || !output.trim()) throw new Error("MyMemory 未返回有效译文。");
+      return { text: decodeEntities(output.trim()) };
+    }
+
+    if (meta.id === "google_free") {
+      if (!ok) throw new Error(`Google 翻译返回 HTTP ${status}，可能受限于网络或频率限制。`);
+      const out = parseGoogleFreeResponse(data);
+      if (!out) throw new Error("Google 翻译未返回有效译文。");
+      return { text: out };
+    }
+
+    if (meta.id === "baidu") {
+      if (!ok) throw new Error(`百度翻译返回 HTTP ${status}。`);
+      if (data?.error_code) throw new Error(`百度翻译错误 (${data.error_code})：${data.error_msg || "请检查 APP ID/密钥或额度"}`);
+      const out = (data?.trans_result || []).map((r) => r.dst).join("\n").trim();
+      if (!out) throw new Error("百度翻译未返回有效译文。");
+      return { text: out };
+    }
+
+    if (meta.id === "youdao") {
+      if (!ok) throw new Error(`有道翻译返回 HTTP ${status}。`);
+      if (Number(data?.errorCode) !== 0) throw new Error(`有道翻译错误 (${data?.errorCode})：请检查应用 ID、密钥或余额。`);
+      const out = (data?.translation || []).join("\n").trim();
+      if (!out) throw new Error("有道翻译未返回有效译文。");
+      return { text: out };
+    }
+
+    if (meta.id === "deepl") {
+      if (!ok) throw new Error(`DeepL 返回 HTTP ${status}，请检查 Key 或额度。`);
+      const out = data?.translations?.[0]?.text;
+      if (typeof out !== "string" || !out.trim()) throw new Error("DeepL 未返回有效译文。");
+      return { text: out.trim() };
+    }
+
+    if (meta.id === "gemini") {
+      if (!ok) throw new Error(`Gemini 返回 HTTP ${status}，请检查模型、密钥与网络。`);
+      if (data?.candidates?.[0]?.finishReason === "MAX_TOKENS") {
+        throw new Error("Gemini 译文达到长度上限被截断，未缓存，请重试。");
+      }
+      const out = sanitizeTranslationOutput(
+        data?.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("") || ""
+      );
+      if (!out) throw new Error("Gemini 未返回有效译文。");
+      return { text: out };
+    }
+
+    if (meta.id === "claude") {
+      if (!ok) throw new Error(`Claude 返回 HTTP ${status}，请检查模型、密钥与额度。`);
+      if (data?.stop_reason === "max_tokens") {
+        throw new Error("Claude 译文达到长度上限被截断，未缓存，请重试。");
+      }
+      const out = sanitizeTranslationOutput(
+        data?.content?.filter((b) => b.type === "text").map((b) => b.text).join("") || ""
+      );
+      if (!out) throw new Error("Claude 未返回有效译文。");
+      return { text: out };
+    }
+
+    if (!ok) throw new Error(`翻译服务返回 HTTP ${status}，请检查接口、模型、额度和密钥。`);
+    if (data?.choices?.[0]?.finish_reason === "length") {
+      throw new Error("译文达到模型输出上限被截断，未缓存，请缩短段落或重试。");
+    }
+    const out = sanitizeTranslationOutput(data?.choices?.[0]?.message?.content || "");
+    if (!out) throw new Error("接口未返回有效译文。");
+    return { text: out };
+  }
+
   const api = {
     VERSION,
     SYSTEM_PROMPT,
@@ -1803,8 +1937,6 @@
     isIrrelevantTitleOrNoise,
     shouldMergeParagraphs,
     extractDocumentFromSDT,
-    parsePage,
-    figuresFrom,
     validateHttpsUrl,
     endpoint,
     geminiEndpoint,
@@ -1820,7 +1952,9 @@
     decodeEntities,
     md5,
     youdaoInput,
-    sha256Hex
+    sha256Hex,
+    buildProviderRequests,
+    parseProviderResponse
   };
   root.ReteroCore = api;
   if (typeof module !== "undefined") module.exports = api;

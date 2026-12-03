@@ -96,7 +96,6 @@ class ReadingView {
     this.paragraphs = [];
     this.figures = [];
     this.figureMap = new Map();
-    this.renderedFigures = new Map();
     this.renderedPages = new Map();
     this.nodes = new Map();
     this.cache = {};
@@ -104,9 +103,7 @@ class ReadingView {
     this.busy = false;
     this.batch = false;
     this.viewMode = "split";
-    this.rightMode = "figure";
-    this.figureZoom = 1;
-    this.figureFit = true;
+    this.rightMode = "pdf";
     this.activeFigure = null;
   }
 
@@ -294,25 +291,14 @@ class ReadingView {
     this.button("返回 PDF", bar, () => this.setVisible(false), "rt-btn-ghost");
   }
 
-  credentialScope(providerId, baseUrl) {
-    const meta = ReteroCore.getProviderMeta(providerId);
-    const rawBase = (baseUrl || meta.defaultBase || "").trim();
-    if (!rawBase) return meta.id;
-    try {
-      const origin = new URL(rawBase).origin;
-      return `${meta.id}@${origin}`;
-    } catch (_) {
-      return meta.id;
-    }
-  }
-
   findSavedSecret(providerId, baseUrl, settingsObj = null) {
     const meta = ReteroCore.getProviderMeta(providerId);
     if (meta.auth === "none") return "";
     const resolvedBase = (baseUrl || meta.defaultBase || "").trim();
     if (meta.id === "openai" && ReteroCore.isLocalEndpoint(resolvedBase)) return "";
 
-    const scope = this.credentialScope(meta.id, resolvedBase);
+    const scope = ReteroCore.credentialScope(meta.id, resolvedBase);
+    if (!scope) return "";
     try {
       const scoped = Services.logins.findLogins("chrome://retero", null, scope).find((x) => x.username === "api");
       if (scoped?.password) return scoped.password;
@@ -873,15 +859,6 @@ class ReadingView {
     return null;
   }
 
-  async renderFigureImages(fig) {
-    if (this.renderedFigures.has(fig.key)) return this.renderedFigures.get(fig.key);
-    const results = [];
-    const fullPage = await this.renderFullPageViaPDFJS(fig.pageIndex);
-    if (fullPage?.url) results.push(fullPage);
-    this.renderedFigures.set(fig.key, results);
-    return results;
-  }
-
   config() {
     try {
       const raw = JSON.parse(Zotero.Prefs.get("retero.settings", true) || '{"provider":"mymemory"}');
@@ -1298,225 +1275,24 @@ class ReadingView {
       throw new Error(`请完善 ${meta.shortName} 的接口与模型名称。`);
     }
 
-    if (meta.id === "mymemory") {
-      const outputs = [];
-      for (const chunk of ReteroCore.splitTranslationText(text)) {
-        if (controller.signal.aborted) throw new realm.DOMException("Aborted", "AbortError");
-        const url = new URL("https://api.mymemory.translated.net/get");
-        url.searchParams.set("q", chunk);
-        url.searchParams.set("langpair", "en|zh-CN");
-        const response = await this.fetchWithRetry(realm, url.href, { signal: controller.signal, redirect: "error" }, controller);
-        if (!response.ok) throw new Error(`MyMemory 返回 HTTP ${response.status}，请稍后重试。`);
-        const data = await response.json();
-        if (data.quotaFinished || Number(data.responseStatus) !== 200) {
-          throw new Error("MyMemory 暂不可用或每日免费额度已用尽，请切换其他翻译服务。");
-        }
-        const output = data.responseData?.translatedText;
-        if (typeof output !== "string" || !output.trim()) throw new Error("MyMemory 未返回有效译文。");
-        outputs.push(ReteroCore.decodeEntities(output.trim()));
-      }
-      return ReteroCore.joinTranslatedChunks(outputs);
-    }
-
-    if (meta.id === "google_free") {
-      const base = ReteroCore.validateHttpsUrl(s.base || meta.defaultBase).origin;
-      const outputs = [];
-      for (const chunk of ReteroCore.splitByChars(text, 1800)) {
-        if (controller.signal.aborted) throw new realm.DOMException("Aborted", "AbortError");
-        const url = new URL(base + "/translate_a/single");
-        url.searchParams.set("client", "gtx");
-        url.searchParams.set("sl", "en");
-        url.searchParams.set("tl", "zh-CN");
-        url.searchParams.set("dt", "t");
-        url.searchParams.set("q", chunk);
-        const response = await this.fetchWithRetry(realm, url.href, { signal: controller.signal, redirect: "error" }, controller);
-        if (!response.ok) throw new Error(`Google 翻译返回 HTTP ${response.status}，可能受限于网络或频率限制。`);
-        const data = await response.json();
-        const out = ReteroCore.parseGoogleFreeResponse(data);
-        if (!out) throw new Error("Google 翻译未返回有效译文。");
-        outputs.push(out);
-      }
-      return ReteroCore.joinTranslatedChunks(outputs);
-    }
-
-    if (meta.id === "baidu") {
-      const endpoint = ReteroCore.validateHttpsUrl(s.base || meta.defaultBase).href;
-      const outputs = [];
-      for (const chunk of ReteroCore.splitByChars(text, 1500)) {
-        if (controller.signal.aborted) throw new realm.DOMException("Aborted", "AbortError");
-        const salt = String(Date.now()) + Math.floor(Math.random() * 10000);
-        const sign = ReteroCore.md5(s.appId + chunk + salt + secret);
-        const body = new (realm.URLSearchParams || URLSearchParams)({ q: chunk, from: "en", to: "zh", appid: s.appId, salt, sign }).toString();
-        const response = await this.fetchWithRetry(
-          realm,
-          endpoint,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body,
-            signal: controller.signal,
-            redirect: "error"
-          },
-          controller
-        );
-        if (!response.ok) throw new Error(`百度翻译返回 HTTP ${response.status}。`);
-        const data = await response.json();
-        if (data.error_code) throw new Error(`百度翻译错误 (${data.error_code})：${data.error_msg || "请检查 APP ID/密钥或额度"}`);
-        const out = (data.trans_result || []).map((r) => r.dst).join("\n").trim();
-        if (!out) throw new Error("百度翻译未返回有效译文。");
-        outputs.push(out);
-      }
-      return ReteroCore.joinTranslatedChunks(outputs);
-    }
-
-    if (meta.id === "youdao") {
-      const endpoint = ReteroCore.validateHttpsUrl(s.base || meta.defaultBase).href;
-      const outputs = [];
-      for (const chunk of ReteroCore.splitByChars(text, 1500)) {
-        if (controller.signal.aborted) throw new realm.DOMException("Aborted", "AbortError");
-        const salt = realm.crypto?.randomUUID ? realm.crypto.randomUUID() : String(Date.now()) + Math.random();
-        const curtime = String(Math.floor(Date.now() / 1000));
-        const signStr = s.appId + ReteroCore.youdaoInput(chunk) + salt + curtime + secret;
-        const sign = await ReteroCore.sha256Hex(signStr, realm.crypto || crypto);
-        const body = new (realm.URLSearchParams || URLSearchParams)({
-          q: chunk,
-          from: "en",
-          to: "zh-CHS",
-          appKey: s.appId,
-          salt,
-          sign,
-          signType: "v3",
-          curtime
-        }).toString();
-        const response = await this.fetchWithRetry(
-          realm,
-          endpoint,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body,
-            signal: controller.signal,
-            redirect: "error"
-          },
-          controller
-        );
-        if (!response.ok) throw new Error(`有道翻译返回 HTTP ${response.status}。`);
-        const data = await response.json();
-        if (Number(data.errorCode) !== 0) throw new Error(`有道翻译错误 (${data.errorCode})：请检查应用 ID、密钥或余额。`);
-        const out = (data.translation || []).join("\n").trim();
-        if (!out) throw new Error("有道翻译未返回有效译文。");
-        outputs.push(out);
-      }
-      return ReteroCore.joinTranslatedChunks(outputs);
-    }
-
-    if (meta.id === "deepl") {
-      const endpoint = ReteroCore.deeplEndpoint(s.base, secret);
+    const requests = await ReteroCore.buildProviderRequests(meta, s, text, context, secret, {
+      crypto: realm.crypto || (typeof crypto !== "undefined" ? crypto : undefined)
+    });
+    const outputs = [];
+    for (const req of requests) {
+      if (controller.signal.aborted) throw new realm.DOMException("Aborted", "AbortError");
       const response = await this.fetchWithRetry(
         realm,
-        endpoint,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: "DeepL-Auth-Key " + secret
-          },
-          body: JSON.stringify(ReteroCore.deeplRequest(text)),
-          signal: controller.signal,
-          redirect: "error"
-        },
+        req.url,
+        { ...req.init, signal: controller.signal },
         controller
       );
-      if (!response.ok) throw new Error(`DeepL 返回 HTTP ${response.status}，请检查 Key 或额度。`);
-      const data = await response.json();
-      const out = data.translations?.[0]?.text;
-      if (typeof out !== "string" || !out.trim()) throw new Error("DeepL 未返回有效译文。");
-      return out.trim();
+      const status = typeof response.status === "number" ? response.status : (response.ok ? 200 : 500);
+      const data = response.ok ? await response.json() : null;
+      const parsed = ReteroCore.parseProviderResponse(meta, status, data);
+      outputs.push(parsed.text);
     }
-
-    if (meta.id === "gemini") {
-      const endpoint = ReteroCore.geminiEndpoint(s.base || meta.defaultBase, s.model);
-      const response = await this.fetchWithRetry(
-        realm,
-        endpoint,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": secret
-          },
-          body: JSON.stringify(ReteroCore.geminiRequest(text, context)),
-          signal: controller.signal,
-          redirect: "error"
-        },
-        controller
-      );
-      if (!response.ok) throw new Error(`Gemini 返回 HTTP ${response.status}，请检查模型、密钥与网络。`);
-      const data = await response.json();
-      if (data.candidates?.[0]?.finishReason === "MAX_TOKENS") {
-        throw new Error("Gemini 译文达到长度上限被截断，未缓存，请重试。");
-      }
-      const out = ReteroCore.sanitizeTranslationOutput(
-        data.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("") || ""
-      );
-      if (!out) throw new Error("Gemini 未返回有效译文。");
-      return out;
-    }
-
-    if (meta.id === "claude") {
-      const endpoint = ReteroCore.claudeEndpoint(s.base || meta.defaultBase);
-      const response = await this.fetchWithRetry(
-        realm,
-        endpoint,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": secret,
-            "anthropic-version": "2023-06-01"
-          },
-          body: JSON.stringify(ReteroCore.claudeRequest(s, text, context)),
-          signal: controller.signal,
-          redirect: "error"
-        },
-        controller
-      );
-      if (!response.ok) throw new Error(`Claude 返回 HTTP ${response.status}，请检查模型、密钥与额度。`);
-      const data = await response.json();
-      if (data.stop_reason === "max_tokens") {
-        throw new Error("Claude 译文达到长度上限被截断，未缓存，请重试。");
-      }
-      const out = ReteroCore.sanitizeTranslationOutput(
-        data.content?.filter((b) => b.type === "text").map((b) => b.text).join("") || ""
-      );
-      if (!out) throw new Error("Claude 未返回有效译文。");
-      return out;
-    }
-
-    // DeepSeek / OpenAI-compatible (including SiliconFlow, Qwen, GLM, Kimi, Ollama)
-    const endpoint = ReteroCore.endpoint(s.base || meta.defaultBase);
-    const headers = { "Content-Type": "application/json" };
-    if (secret) headers.Authorization = "Bearer " + secret;
-    const response = await this.fetchWithRetry(
-      realm,
-      endpoint,
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify(ReteroCore.translationRequest(s, text, context)),
-        signal: controller.signal,
-        redirect: "error"
-      },
-      controller
-    );
-    if (!response.ok) throw new Error(`翻译服务返回 HTTP ${response.status}，请检查接口、模型、额度和密钥。`);
-    const data = await response.json();
-    if (data.choices?.[0]?.finish_reason === "length") {
-      throw new Error("译文达到模型输出上限被截断，未缓存，请缩短段落或重试。");
-    }
-    const out = ReteroCore.sanitizeTranslationOutput(data.choices?.[0]?.message?.content || "");
-    if (!out) throw new Error("接口未返回有效译文。");
-    return out;
+    return outputs.length === 1 ? outputs[0] : ReteroCore.joinTranslatedChunks(outputs);
   }
 
   async translate(p, inBatch = false, force = false) {
@@ -1850,7 +1626,8 @@ class ReadingView {
         }
         if (meta.auth !== "none" && api.value.trim()) {
           const { nsLoginInfo } = ChromeUtils.importESModule("resource://gre/modules/LoginInfo.sys.mjs");
-          const scope = this.credentialScope(meta.id, cleanBase || meta.defaultBase || "");
+          const scope = ReteroCore.credentialScope(meta.id, cleanBase || meta.defaultBase || "");
+          if (!scope) throw new Error("接口地址无效，无法保存密钥。");
           const current = Services.logins.findLogins("chrome://retero", null, scope).find((x) => x.username === "api");
           const login = new nsLoginInfo();
           login.init("chrome://retero", null, scope, "api", api.value.trim(), "", "");
