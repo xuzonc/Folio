@@ -9,7 +9,7 @@
   - **审计清理**：修复快捷切换引擎时旧 `renderFigureCaption` 空引用报错、自定义域名密钥检查参数遗漏、首次点 `−/+` 缩放 `pdfViewer` 未初始化及 `settings` 保存遗漏 `legacyCredentialOrigins`，清理约 280 行历史冗余死代码。
 - **图表**：编号图注优先匹配，先找符合栏位和邻近关系的同页图块，再尝试上一页较大的图块。扩展裁剪尝试保留面板和边缘标签，空白或失败时尝试其他候选或原生 SDT 裁剪，仍无法定位时提供原始 PDF。图页和图注页分离时分别标记。公开论文 Fig. 4、6、7 的图位于图注上一页，复测均恢复。
 - **翻译与外观**：9 种服务按类选择，各自保存接口、模型和应用 ID。OpenAI 兼容预设包括本机 Ollama。密钥按服务和网络来源存取，对当前旧设置的同来源密钥保留兼容。译文按服务、地址、模型和原文缓存。前端采用暖纸色（`#faf7f0`）+ 墨蓝强调色（`#3d5a80`）学术阅读风格：英文衬线（Iowan Old Style / Charter / Georgia，行高 1.7）、中文黑体（行高 1.9、两端对齐）、1.1em 段落间距、去竖线译文、磨砂顶栏及卡片阴影图表。
-- **验证**：Node 8 组测试（含新增 `tests/performance.test.cjs` 与 `tests/robustness.test.cjs`）及 4 个 JS 文件语法检查通过；T2–T4 修改后尚未重跑 XPI 打包与 Zotero 10.0.9 集成测试（计划于 T6 统一验证）。历史 0.6.7 合成 PDF 报告位于 `tests/reports/zotero-10.0.9-v0.6.7.json`；公开 14 页双栏论文历史基线位于 `tests/reports/zotero-10.0.9-v0.5.0-public.json`。
+- **验证**：Node 9 组测试（含新增 `tests/sdt-golden.test.cjs` 与基于真实 Zotero 10.0.9 隔离导出的合成 PDF 快照 `tests/fixtures/sdt-academic.json`）及 3 个 JS 文件语法检查通过；T2–T5 修改后尚未重跑 XPI 打包与全量 Zotero 10.0.9 集成测试（计划于 T6 统一验证）。历史 0.6.7 合成 PDF 报告位于 `tests/reports/zotero-10.0.9-v0.6.7.json`；公开 14 页双栏论文历史基线位于 `tests/reports/zotero-10.0.9-v0.5.0-public.json`。
 - **边界**：翻译服务以模拟响应验证。扫描件需先 OCR。复杂跨多页图表和无图注的纯矢量图仍依赖原生 PDF 供核对。用户正式库和正式插件配置未用于本轮测试。
 - **复现与接手**：先读 `AGENTS.md`、`README.md` 和本节。按 README 运行包检查和隔离 Zotero 测试。后续如遇具体版面误判，先记录页码、SDT 块类别及坐标，再针对样例修正。
 
@@ -328,6 +328,21 @@
   - `node --check bootstrap.js && node --check content/core.js && node --check content/plugin.js && node --check tests/integration-harness.js`：全部通过。
   - `for f in tests/*.test.cjs; do node "$f"; done`：全部 8 组 Node 测试（含 `tests/performance.test.cjs`）通过（模拟环境，未联网）。
 - **未验证项**：本任务未执行 `scripts/build.py` 打包及真实 Zotero 10.0.9 集成测试（留待 T6 统一验证）。
+
+
+## 2026-12-04：T5 SDT 解析拆分 + golden 测试（0.6.7）
+
+- **用户需求**：按优化计划 T5 先用合成 PDF 在隔离 Zotero 环境导出 SDT 快照并建立 golden 测试，再将 `content/core.js` 中的 `extractDocumentFromSDT` 按 Pass 拆分为职责清晰的独立函数，保持行为完全不变。
+- **主要修改文件与原因**：
+  - `tests/fixtures/sdt-academic.json`（新增，约 51 KB）：在隔离临时 profile 下运行真实 Zotero 10.0.9 无头实例导入合成 PDF `tests/fixtures/academic-paper-fixture.pdf`，导出 `structure`（22 个内容块、4 页）、`blockFontMeta`（headless 下未触发字体度量故为 `null`）及拆分前 `extractDocumentFromSDT` 输出（16 个 `items`、3 个 `figures`、6 条 `refToFigureKey`）。未包含任何受版权保护的外部论文。
+  - `tests/sdt-golden.test.cjs`（新增）：读取 `tests/fixtures/sdt-academic.json`，调用 `ReteroCore.extractDocumentFromSDT(structure, blockFontMeta)`，逐项比对 `items`（`id`、`type`、`text`、`heading`、`isDocTitle`、`isReference`、`isMath`、`translatable`、`visualRefs`、`pageIndex`）、`figures`（`key`、`label`、`pageIndex`、`captionPageIndex`、`caption`）与 `refToFigureKey`。拆分前后均运行通过。
+  - `content/core.js`：将 `extractDocumentFromSDT` 按现有 Pass 注释拆分为 5 个独立函数并通过 `ctx` 传递共享状态：`collectTopBlocks`、`detectMarginHeaders`、`pairVisualsAndCaptions`、`absorbCaptionContinuations`、`buildReadingItems`；`extractDocumentFromSDT` 保持原有签名与导出 API 不变。
+- **测试命令与结果**：
+  - 真实 Zotero 10.0.9 隔离快照导出（合成 PDF `tests/fixtures/academic-paper-fixture.pdf`）：成功导出 `tests/fixtures/sdt-academic.json`。
+  - `node --check bootstrap.js && node --check content/core.js && node --check content/plugin.js`：通过。
+  - `for f in tests/*.test.cjs; do node "$f"; done`：全部 9 组 Node 测试（含 `tests/sdt-golden.test.cjs` 与 `tests/providers-and-sdt.test.cjs`）全部通过。
+- **未验证项**：本任务未运行 `scripts/build.py` 打包及完整 `tests/run_zotero_integration.py` 集成测试（留待 T6 统一验证）；`sdt-academic.json` 是在 `blockFontMeta: null` 条件下导出的，含 `blockFontMeta` 字体大小的分支由 `tests/providers-and-sdt.test.cjs` 中的模拟用例覆盖。
+
 
 
 

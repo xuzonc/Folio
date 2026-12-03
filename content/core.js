@@ -899,12 +899,10 @@
    * Extract clean reading items and paired Figures/Tables from Zotero SDT structure.
    * Keeps full refPath arrays so UI can render rich inline formatting from native DOM/nodes.
    */
-  function extractDocumentFromSDT(structure, blockFontMeta = null) {
-    const content = structure?.content || [];
-    const pages = structure?.catalog?.pages || [];
-    const outlineRefs = collectOutlineTopRefs(structure?.catalog?.outline);
-
-    // 1. Collect logical top-level blocks (merging SDT previousPart/nextPart chains).
+  /**
+   * Pass 1: Collect logical top-level blocks, merging SDT previousPart/nextPart chains.
+   */
+  function collectTopBlocks(content, pages) {
     const consumed = new Set();
     const successorByPrevious = new Map();
     for (const [index, block] of content.entries()) {
@@ -971,8 +969,13 @@
         inlineRefs: [...new Set(inlineRefs)]
       });
     }
+    return logical;
+  }
 
-    // 1b. Detect repeated top/bottom margin headers/footers missed by SDT across pages
+  /**
+   * Pass 1b: Detect repeated top/bottom margin headers/footers missed by SDT across pages.
+   */
+  function detectMarginHeaders(logical, pages) {
     const marginPagesByKey = new Map();
     for (const item of logical) {
       if (!item.box || !item.text || item.text.length > 150) continue;
@@ -985,15 +988,29 @@
       if (!marginPagesByKey.has(key)) marginPagesByKey.set(key, new Set());
       marginPagesByKey.get(key).add(item.pageIndex);
     }
-    const repeatedMarginKeys = new Set(
+    return new Set(
       [...marginPagesByKey.entries()].filter(([, pgSet]) => pgSet.size >= 2).map(([k]) => k)
     );
+  }
 
-    // 2. Identify visual blocks (image, table) and captions, and pair them into Figures/Tables.
-    const usedInFigure = new Set();
-    const refToFigureKey = {};
-    const figures = [];
-    const seenFigureKeys = new Set();
+  /**
+   * Pass 2: Identify visual blocks (image, table) and captions, and pair them into Figures/Tables.
+   */
+  function pairVisualsAndCaptions(ctx) {
+    const {
+      content,
+      pages,
+      blockFontMeta,
+      logical,
+      repeatedMarginKeys,
+      usedInFigure,
+      refToFigureKey,
+      figures,
+      seenFigureKeys,
+      captionMap,
+      obstaclesByPage,
+      auxByPage
+    } = ctx;
 
     const isVisualCandidate = (item) => item && (item.type === "image" || item.type === "table");
     const isCaptionCandidate = (item) => {
@@ -1012,7 +1029,6 @@
       return null;
     };
 
-    const captionMap = new Map();
     for (const item of logical) {
       const cm = isCaptionCandidate(item);
       if (cm?.key.startsWith("caption:") && item.text.length >= 55 &&
@@ -1024,8 +1040,6 @@
     }
 
     // Precompute hard body obstacles and auxiliary label blocks per page for accurate figure region solving
-    const obstaclesByPage = new Map();
-    const auxByPage = new Map();
     for (const block of content) {
       if (block?.flowClass !== "excluded") continue;
       for (const { pageIndex, rect } of unionPageRects(block.anchor?.pageRects || [], pages, 0)) {
@@ -1282,6 +1296,13 @@
       registerFigure(meta, group, null, regionInfo);
       rawCounter++;
     }
+  }
+
+  /**
+   * Pass 2b & 2c: Absorb multi-column / multi-paragraph caption continuations and standalone legend blocks.
+   */
+  function absorbCaptionContinuations(ctx) {
+    const { figures, logical, usedInFigure, blockFontMeta, refToFigureKey } = ctx;
 
     // Pass 2b: Absorb multi-column / multi-paragraph caption continuations (e.g. Nature two-column legends:
     // left column "Fig. 1 | ... a, ..." + right column "b, c, ... d, ... e-g, ... h, ...") using format + geometry + font size.
@@ -1340,8 +1361,13 @@
     }
 
     for (const fig of figures) delete fig._captionItem;
+  }
 
-    // 3. Build clean reading items, strip unrelated titles/headers/frontmatter, detect references, and merge cross-column/cross-page breaks.
+  /**
+   * Pass 3: Build clean reading items, strip unrelated titles/headers/frontmatter, detect references, and merge cross-column/cross-page breaks.
+   */
+  function buildReadingItems(ctx) {
+    const { logical, usedInFigure, pages, repeatedMarginKeys, outlineRefs, refToFigureKey, figures } = ctx;
     const items = [];
     let inReferencesSection = false;
     let bodyStarted = false;
@@ -1454,8 +1480,39 @@
       });
     }
 
-    figures.sort((a, b) => a.pageIndex - b.pageIndex);
-    return { items, figures, refToFigureKey };
+    return items;
+  }
+
+  function extractDocumentFromSDT(structure, blockFontMeta = null) {
+    const content = structure?.content || [];
+    const pages = structure?.catalog?.pages || [];
+    const outlineRefs = collectOutlineTopRefs(structure?.catalog?.outline);
+
+    const logical = collectTopBlocks(content, pages);
+    const repeatedMarginKeys = detectMarginHeaders(logical, pages);
+
+    const ctx = {
+      content,
+      pages,
+      outlineRefs,
+      blockFontMeta,
+      logical,
+      repeatedMarginKeys,
+      usedInFigure: new Set(),
+      refToFigureKey: {},
+      figures: [],
+      seenFigureKeys: new Set(),
+      captionMap: new Map(),
+      obstaclesByPage: new Map(),
+      auxByPage: new Map()
+    };
+
+    pairVisualsAndCaptions(ctx);
+    absorbCaptionContinuations(ctx);
+    const items = buildReadingItems(ctx);
+
+    ctx.figures.sort((a, b) => a.pageIndex - b.pageIndex);
+    return { items, figures: ctx.figures, refToFigureKey: ctx.refToFigureKey };
   }
 
   function mergeVisualRefs(text, inlineRefs, refToFigureKey, figures) {
