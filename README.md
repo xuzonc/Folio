@@ -18,6 +18,7 @@
 ## 二、快速上手
 
 <img width="1268" height="731" alt="已粘贴 2026-12-04 上午1 26 51" src="https://github.com/user-attachments/assets/117817fe-2deb-40b0-91b9-a173f682313f" />
+<img width="1265" height="692" alt="已粘贴 2026-12-04 上午1 28 09" src="https://github.com/user-attachments/assets/ca52fd3f-3de5-4b1c-969c-22a84746983f" />
 
 1. **进入双语阅读**：在 Zotero 中打开任意一篇 PDF 文献，点击阅读器右上角工具栏中的 **「双语阅读」** 按钮（或点击顶部菜单 **工具 → Folio · 双语阅读**）。
 2. **极简沉浸左栏**：
