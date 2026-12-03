@@ -37,12 +37,17 @@ var Retero = {
       Zotero.Notifier.unregisterObserver(this.notifierID);
       this.notifierID = null;
     }
-    for (const reader of Array.from(this.views.keys())) this.closeView(reader);
+    const pendingSaves = [];
+    for (const [reader, view] of Array.from(this.views.entries())) {
+      this.closeView(reader);
+      if (view?.saving) pendingSaves.push(view.saving);
+    }
     for (const button of this.buttons) button.remove();
     for (const menu of this.menus) menu.remove();
     this.views.clear();
     this.buttons.clear();
     this.menus.clear();
+    return Promise.allSettled(pendingSaves);
   },
 
   closeView(reader) {
@@ -129,12 +134,20 @@ class ReadingView {
     this.css = css;
     this.cancelled = false;
     this.paragraphs = [];
+    this.paragraphsByPage = new Map();
+    this._hasPageIndex = false;
     this.figures = [];
     this.figureMap = new Map();
     this.renderedPages = new Map();
+    this.visibleOverlayPages = new Map();
     this.nodes = new Map();
     this.cache = {};
     this.cropStore = {};
+    this._cfg = null;
+    this._cfgSig = "";
+    this._tkeyCache = new Map();
+    this._saveTimer = null;
+    this._saveDirty = false;
     this.busy = false;
     this.batch = false;
     this.activeRequests = new Set();
@@ -178,6 +191,7 @@ class ReadingView {
   }
 
   async init() {
+    this.invalidateConfigCache();
     this.style = this.el("style", this.css, this.doc.head);
     this.root = this.el("section", "", this.doc.body, "retero");
     this.root.setAttribute("aria-label", "Folio · 双语阅读");
@@ -438,6 +452,7 @@ class ReadingView {
     }
 
     Zotero.Prefs.set("retero.settings", JSON.stringify(nextCfg), true);
+    this.invalidateConfigCache();
     this.engineSelect.value = meta.id;
     this.refreshTranslationsView();
     this.setStatus(`引擎：${meta.shortName}`);
@@ -726,6 +741,7 @@ class ReadingView {
       this.refSummary.textContent = `参考文献（${refCount} 条）`;
     }
 
+    this.rebuildParagraphPageIndex();
     this.parseSource = "zotero-native-reading-mode";
     await this.nativeReader._setReadingMode(true, false);
 
@@ -995,8 +1011,46 @@ class ReadingView {
     }
   }
 
+  rebuildParagraphPageIndex() {
+    this.paragraphsByPage = new Map();
+    for (const p of this.paragraphs) {
+      const pages = new Set();
+      if (Number.isInteger(p.pageIndex)) pages.add(p.pageIndex);
+      if (Array.isArray(p.pageRects)) {
+        for (const r of p.pageRects) {
+          if (Array.isArray(r) && Number.isInteger(r[0])) pages.add(r[0]);
+        }
+      }
+      for (const pg of pages) {
+        let list = this.paragraphsByPage.get(pg);
+        if (!list) {
+          list = [];
+          this.paragraphsByPage.set(pg, list);
+        }
+        list.push(p);
+      }
+    }
+    this._hasPageIndex = true;
+  }
+
+  _setRenderedPage(pageIndex, res) {
+    if (this.renderedPages.has(pageIndex)) {
+      this.renderedPages.delete(pageIndex);
+    }
+    this.renderedPages.set(pageIndex, res);
+    while (this.renderedPages.size > 8) {
+      const oldestKey = this.renderedPages.keys().next().value;
+      this.renderedPages.delete(oldestKey);
+    }
+  }
+
   async renderFullPageViaPDFJS(pageIndex) {
-    if (this.renderedPages.has(pageIndex)) return this.renderedPages.get(pageIndex);
+    if (this.renderedPages.has(pageIndex)) {
+      const cached = this.renderedPages.get(pageIndex);
+      this.renderedPages.delete(pageIndex);
+      this.renderedPages.set(pageIndex, cached);
+      return cached;
+    }
     // 1. Prefer Zotero's crisp native _pdfRenderer (always high-res even when right PDF is zoomed out, handles JPEG2000/JBIG2)
     try {
       const renderer = Cu.waiveXrays(this.nativeReader?._primaryView?._pdfRenderer);
@@ -1009,7 +1063,7 @@ class ReadingView {
         const list = Cu.waiveXrays(out);
         if (typeof list?.[0] === "string" && list[0].startsWith("data:image/")) {
           const res = { url: list[0], logicalWidth: Math.round(viewRect[2] - viewRect[0]) };
-          this.renderedPages.set(pageIndex, res);
+          this._setRenderedPage(pageIndex, res);
           return res;
         }
       }
@@ -1022,7 +1076,7 @@ class ReadingView {
         const url = pv.canvas.toDataURL("image/png");
         if (url && url.startsWith("data:image/")) {
           const res = { url, logicalWidth: pv.canvas.width };
-          this.renderedPages.set(pageIndex, res);
+          this._setRenderedPage(pageIndex, res);
           return res;
         }
       }
@@ -1031,25 +1085,93 @@ class ReadingView {
     return null;
   }
 
+  invalidateConfigCache() {
+    this._cfg = null;
+    this._cfgSig = "";
+    this._tkeyCache?.clear?.();
+  }
+
   config() {
+    if (this._cfg) return this._cfg;
+    let s;
     try {
       const raw = JSON.parse(Zotero.Prefs.get("retero.settings", true) || '{"provider":"mymemory"}');
-      return ReteroCore.normalizeSettings(raw);
+      s = ReteroCore.normalizeSettings(raw);
     } catch (_) {
-      return ReteroCore.normalizeSettings({ provider: "mymemory" });
+      s = ReteroCore.normalizeSettings({ provider: "mymemory" });
     }
+    this._cfg = s;
+    this._cfgSig = JSON.stringify([3, s.provider, s.base, s.model, s.appId || ""]);
+    return s;
   }
 
   translationKey(p) {
     const s = this.config();
-    return Zotero.Utilities.Internal.md5(JSON.stringify([3, s.provider, s.base, s.model, s.appId || "", p.text]));
+    const pid = p?.id;
+    if (pid) {
+      const ck = `${this._cfgSig}\0${pid}`;
+      const hit = this._tkeyCache.get(ck);
+      if (hit) return hit;
+      const md5 = Zotero.Utilities.Internal.md5(
+        JSON.stringify([3, s.provider, s.base, s.model, s.appId || "", p.text])
+      );
+      this._tkeyCache.set(ck, md5);
+      return md5;
+    }
+    return Zotero.Utilities.Internal.md5(
+      JSON.stringify([3, s.provider, s.base, s.model, s.appId || "", p?.text || ""])
+    );
   }
 
-  async save() {
+  _setTimer(fn, ms) {
+    if (typeof this.win?.setTimeout === "function") return this.win.setTimeout(fn, ms);
+    const main = Zotero?.getMainWindow?.();
+    if (typeof main?.setTimeout === "function") return main.setTimeout(fn, ms);
+    if (typeof setTimeout === "function") return setTimeout(fn, ms);
+    return null;
+  }
+
+  _clearTimer(id) {
+    if (id == null) return;
+    if (typeof this.win?.clearTimeout === "function") return this.win.clearTimeout(id);
+    const main = Zotero?.getMainWindow?.();
+    if (typeof main?.clearTimeout === "function") return main.clearTimeout(id);
+    if (typeof clearTimeout === "function") return clearTimeout(id);
+  }
+
+  _writeCacheNow() {
+    this._saveDirty = false;
     this.saving = (this.saving || Promise.resolve())
       .catch(() => {})
-      .then(() => Zotero.File.putContentsAsync(this.cachePath, JSON.stringify({ translations: this.cache, figures: this.cropStore })));
+      .then(() =>
+        Zotero.File.putContentsAsync(
+          this.cachePath,
+          JSON.stringify({ translations: this.cache, figures: this.cropStore })
+        )
+      );
     return this.saving;
+  }
+
+  async save(immediate = false) {
+    this._saveDirty = true;
+    if (immediate) {
+      this._clearTimer(this._saveTimer);
+      this._saveTimer = null;
+      return this._writeCacheNow();
+    }
+    this._clearTimer(this._saveTimer);
+    this._saveTimer = this._setTimer(() => {
+      this._saveTimer = null;
+      if (this._saveDirty) this._writeCacheNow();
+    }, 1500);
+    return this.saving || Promise.resolve();
+  }
+
+  flushSave() {
+    this._clearTimer(this._saveTimer);
+    this._saveTimer = null;
+    if (this._saveDirty) return this._writeCacheNow();
+    return this.saving || Promise.resolve();
   }
 
   readAppearance() {
@@ -1177,6 +1299,7 @@ class ReadingView {
   clearPDFOverlays() {
     this.pdfTransObserver?.disconnect();
     this.pdfTransObserver = null;
+    this.visibleOverlayPages?.clear?.();
     if (this.pdfTransPane) this.pdfTransPane.replaceChildren();
   }
 
@@ -1227,7 +1350,10 @@ class ReadingView {
     const vw = viewRect[2] - viewRect[0] || 612;
     const vh = viewRect[3] - viewRect[1] || 792;
 
-    for (const p of this.paragraphs) {
+    const pageParagraphs = this._hasPageIndex
+      ? (this.paragraphsByPage.get(pageIdx) || [])
+      : this.paragraphs;
+    for (const p of pageParagraphs) {
       if (!p.translatable || p.isReference || !p.pageRects?.length) continue;
       const onThisPage = p.pageRects.filter((r) => Array.isArray(r) && r.length === 5 && r[0] === pageIdx);
       if (!onThisPage.length) continue;
@@ -1280,6 +1406,23 @@ class ReadingView {
     }
   }
 
+  refreshOverlayPages(p) {
+    if (this.cancelled || this.viewMode !== "pdf-overlay" || !this.pdfTransPane?.children?.length || !p) return;
+    const pages = new Set();
+    if (Number.isInteger(p.pageIndex)) pages.add(p.pageIndex);
+    if (Array.isArray(p.pageRects)) {
+      for (const r of p.pageRects) {
+        if (Array.isArray(r) && Number.isInteger(r[0])) pages.add(r[0]);
+      }
+    }
+    for (const pg of pages) {
+      const stage = this.pdfTransPane.children[pg];
+      if (stage && stage.dataset.imgLoaded) {
+        this.renderSingleOverlayPage(stage, pg);
+      }
+    }
+  }
+
   async renderPDFOverlays() {
     if (this.cancelled || this.viewMode !== "pdf-overlay" || !this.pdfTransPane) return;
     const totalPages = this.pdf?.numPages || 1;
@@ -1288,18 +1431,28 @@ class ReadingView {
     // Rebuild continuous scrollable page list if not yet built
     if (this.pdfTransPane.children.length !== totalPages) {
       this.pdfTransObserver?.disconnect();
+      this.visibleOverlayPages.clear();
       this.pdfTransPane.replaceChildren();
 
       this.pdfTransObserver = new this.win.IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
             const pg = Number(entry.target.dataset.pageIndex);
-            this.overlayPageIndex = pg;
-            this.renderSingleOverlayPage(entry.target, pg);
+            if (entry.isIntersecting) {
+              this.visibleOverlayPages.set(pg, entry.intersectionRatio ?? 0);
+              this.overlayPageIndex = pg;
+              this.renderSingleOverlayPage(entry.target, pg);
+            } else {
+              this.visibleOverlayPages.delete(pg);
+              if (entry.target.dataset.imgLoaded) {
+                const img = entry.target.querySelector("img.rt-pdf-trans-img");
+                if (img) img.removeAttribute("src");
+                delete entry.target.dataset.imgLoaded;
+              }
+            }
           }
         },
-        { root: this.article, rootMargin: "300px 0px 300px 0px", threshold: 0.01 }
+        { root: this.article, rootMargin: "300px 0px 300px 0px", threshold: [0, 0.01, 0.25, 0.5, 0.75, 1] }
       );
 
       for (let i = 0; i < totalPages; i++) {
@@ -1329,20 +1482,16 @@ class ReadingView {
   }
 
   getVisibleOverlayPageIndex() {
-    if (this.pdfTransPane?.children.length && this.article) {
-      const viewTop = this.article.getBoundingClientRect().top;
-      const viewBottom = this.article.getBoundingClientRect().bottom;
-      let bestIdx = 0;
-      let bestOverlap = -1;
-      for (const stage of this.pdfTransPane.children) {
-        const r = stage.getBoundingClientRect();
-        const overlap = Math.min(r.bottom, viewBottom) - Math.max(r.top, viewTop);
-        if (overlap > bestOverlap) {
-          bestOverlap = overlap;
-          bestIdx = Number(stage.dataset.pageIndex) || 0;
+    if (this.visibleOverlayPages?.size) {
+      let bestIdx = null;
+      let bestRatio = -1;
+      for (const [pg, ratio] of this.visibleOverlayPages) {
+        if (ratio > bestRatio) {
+          bestRatio = ratio;
+          bestIdx = pg;
         }
       }
-      if (bestOverlap > 0) return bestIdx;
+      if (bestIdx !== null) return bestIdx;
     }
     return this.overlayPageIndex ?? Math.max(0, (this.pdfWindow?.PDFViewerApplication?.pdfViewer?.currentPageNumber || 1) - 1);
   }
@@ -1392,17 +1541,20 @@ class ReadingView {
     } finally {
       this.batch = false;
       if (this.stopBtn) this.stopBtn.hidden = true;
+      await this.flushSave().catch(() => {});
     }
   }
 
   async translateCurrentPDFPage() {
     if (this.batch || this.busy) throw new Error("已有翻译任务正在运行。");
     const curPageIdx = this.getVisibleOverlayPageIndex();
-    const todo = this.paragraphs.filter(
+    const candidates = this._hasPageIndex
+      ? (this.paragraphsByPage.get(curPageIdx) || [])
+      : this.paragraphs.filter((p) => p.pageIndex === curPageIdx || p.pageRects?.some((r) => Array.isArray(r) && r[0] === curPageIdx));
+    const todo = candidates.filter(
       (p) =>
         p.translatable !== false &&
         !p.isReference &&
-        (p.pageIndex === curPageIdx || p.pageRects?.some((r) => Array.isArray(r) && r[0] === curPageIdx)) &&
         !this.cache[this.translationKey(p)]
     );
     if (!todo.length) {
@@ -1412,7 +1564,7 @@ class ReadingView {
     }
     return this.runBatch(todo, {
       onProgress: (i, total) => this.setStatus(`正在翻译第 ${curPageIdx + 1} 页 (${i + 1}/${total})`, "busy"),
-      onItemSuccess: () => this.renderPDFOverlays(),
+      onItemSuccess: (p) => this.refreshOverlayPages(p),
       onFinished: (okCount) => this.setStatus(`第 ${curPageIdx + 1} 页翻译完成（成功 ${okCount} 段）`)
     });
   }
@@ -1601,7 +1753,7 @@ class ReadingView {
       }
       entry?.node?.classList?.add?.("has-zh");
       if (entry?.transBtn) entry.transBtn.textContent = "重译";
-      await this.save();
+      await this.save(!inBatch);
     } catch (e) {
       if (entry?.zh) {
         entry.zh.textContent = e.name === "AbortError" ? "翻译已停止或超时，可重试。" : e.message;
@@ -1638,7 +1790,7 @@ class ReadingView {
       this.cache[key] = result;
       zhEl.textContent = result;
       zhEl.classList?.remove?.("rt-zh-loading", "rt-zh-error");
-      await this.save();
+      await this.save(true);
     } catch (e) {
       zhEl.textContent = e.name === "AbortError" ? "图注翻译已停止或超时。" : e.message;
       zhEl.classList?.remove?.("rt-zh-loading");
@@ -1681,8 +1833,8 @@ class ReadingView {
 
     return this.runBatch(pending, {
       onProgress: (i, total) => this.setStatus(`翻译中 ${i + 1}/${total}（${meta.shortName}）`, "busy"),
-      onItemSuccess: () => {
-        if (this.viewMode === "pdf-overlay") this.renderPDFOverlays();
+      onItemSuccess: (p) => {
+        if (this.viewMode === "pdf-overlay") this.refreshOverlayPages(p);
       },
       onFinished: (okCount) => this.setStatus(`全文翻译完成（成功 ${okCount} 段）`)
     });
@@ -1916,6 +2068,7 @@ class ReadingView {
           }),
           true
         );
+        this.invalidateConfigCache();
         if (this.engineSelect) this.engineSelect.value = meta.id;
         dialog.close();
         this.refreshTranslationsView();
@@ -1984,6 +2137,7 @@ class ReadingView {
       this._onUnload = null;
     }
     this.abortAllRequests();
+    this.flushSave();
     this.clearPDFOverlays();
     const pdoc = this.pdfWindow?.document;
     pdoc?.getElementById("rt-pdf-overlay-style")?.remove();

@@ -64,6 +64,7 @@ const core = require("../content/core.js");
   view.cachePath = "/fake/cache.json";
 
   const makePara = (id, text) => {
+    view.invalidateConfigCache();
     const p = { id, text };
     view.paragraphs.push(p);
     const zh = { textContent: "", hidden: true, classList: { add() {}, remove() {} } };

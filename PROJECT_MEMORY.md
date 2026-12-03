@@ -9,7 +9,7 @@
   - **审计清理**：修复快捷切换引擎时旧 `renderFigureCaption` 空引用报错、自定义域名密钥检查参数遗漏、首次点 `−/+` 缩放 `pdfViewer` 未初始化及 `settings` 保存遗漏 `legacyCredentialOrigins`，清理约 280 行历史冗余死代码。
 - **图表**：编号图注优先匹配，先找符合栏位和邻近关系的同页图块，再尝试上一页较大的图块。扩展裁剪尝试保留面板和边缘标签，空白或失败时尝试其他候选或原生 SDT 裁剪，仍无法定位时提供原始 PDF。图页和图注页分离时分别标记。公开论文 Fig. 4、6、7 的图位于图注上一页，复测均恢复。
 - **翻译与外观**：9 种服务按类选择，各自保存接口、模型和应用 ID。OpenAI 兼容预设包括本机 Ollama。密钥按服务和网络来源存取，对当前旧设置的同来源密钥保留兼容。译文按服务、地址、模型和原文缓存。前端采用暖纸色（`#faf7f0`）+ 墨蓝强调色（`#3d5a80`）学术阅读风格：英文衬线（Iowan Old Style / Charter / Georgia，行高 1.7）、中文黑体（行高 1.9、两端对齐）、1.1em 段落间距、去竖线译文、磨砂顶栏及卡片阴影图表。
-- **验证**：Node 7 组测试（含新增 `tests/robustness.test.cjs`）及 4 个 JS 文件语法检查通过；T2/T3 修改后尚未重跑 XPI 打包与 Zotero 10.0.9 集成测试（计划于 T6 统一验证）。历史 0.6.7 合成 PDF 报告位于 `tests/reports/zotero-10.0.9-v0.6.7.json`；公开 14 页双栏论文历史基线位于 `tests/reports/zotero-10.0.9-v0.5.0-public.json`。
+- **验证**：Node 8 组测试（含新增 `tests/performance.test.cjs` 与 `tests/robustness.test.cjs`）及 4 个 JS 文件语法检查通过；T2–T4 修改后尚未重跑 XPI 打包与 Zotero 10.0.9 集成测试（计划于 T6 统一验证）。历史 0.6.7 合成 PDF 报告位于 `tests/reports/zotero-10.0.9-v0.6.7.json`；公开 14 页双栏论文历史基线位于 `tests/reports/zotero-10.0.9-v0.5.0-public.json`。
 - **边界**：翻译服务以模拟响应验证。扫描件需先 OCR。复杂跨多页图表和无图注的纯矢量图仍依赖原生 PDF 供核对。用户正式库和正式插件配置未用于本轮测试。
 - **复现与接手**：先读 `AGENTS.md`、`README.md` 和本节。按 README 运行包检查和隔离 Zotero 测试。后续如遇具体版面误判，先记录页码、SDT 块类别及坐标，再针对样例修正。
 
@@ -306,6 +306,29 @@
   - `node --check bootstrap.js && node --check content/core.js && node --check content/plugin.js && node --check tests/integration-harness.js`：全部通过。
   - `tests/*.test.cjs` 全部 7 组 Node 单测（`bootstrap.test.cjs`、`core.test.cjs`、`free-translation.test.cjs`、`providers-adapter.test.cjs`、`providers-and-sdt.test.cjs`、`robustness.test.cjs`、`translation.test.cjs`）：全部通过（模拟环境，未联网）。
 - **未验证项**：本任务未运行 `scripts/build.py` 打包及真实 Zotero 10.0.9 集成测试（留待 T6 统一验证）。
+
+
+## 2026-12-04：T4 性能优化（0.6.7）
+
+- **用户需求**：按优化计划 T4 完成性能优化：配置快照与 `translationKey` 记忆化、`pageIndex → paragraphs[]` 索引与增量覆盖层刷新、`save()` 防抖写盘与结束/销毁/卸载立即落盘、`renderedPages` 8 页 LRU 与覆盖层离屏释放、`IntersectionObserver` 维护可见页集合替代 `getBoundingClientRect()` 遍历。
+- **主要修改文件与原因**：
+  - `content/plugin.js`：
+    1. 新增 `this._cfg` / `this._cfgSig` / `this._tkeyCache` 及 `invalidateConfigCache()`，在 `init()`、快捷切换引擎及设置保存时失效缓存；`translationKey(p)` 复用缓存配置并对有 `p.id` 的段落按 `${cfgSig}\0${p.id}` 记忆 MD5 结果，兼容无 `id` 对象（如 `translateCaption`）。
+    2. 新增 `rebuildParagraphPageIndex()` 在 `loadFromNativeSDT` 后构建 `this.paragraphsByPage`（`Map<pageIndex, Paragraph[]>`）；`renderSingleOverlayPage` 仅遍历当页段落；新增 `refreshOverlayPages(p)` 仅刷新含 `p` 的已加载页面，`translateAll` / `translateCurrentPDFPage` 的 `onItemSuccess` 改为增量调用 `refreshOverlayPages(p)`。
+    3. `save(immediate = false)` 默认防抖 1.5s 写盘，新增 `flushSave()` 在 `runBatch` `finally`、`destroy()` 与 `Retero.shutdown()` 立即落盘；单段手动翻译（`inBatch = false`）与图注翻译仍立即落盘。
+    4. `renderedPages` 通过 `_setRenderedPage` 维护最多 8 页的 LRU 缓存（命中移至末尾，超出淘汰最久未用页）；覆盖层 `IntersectionObserver` 维护 `this.visibleOverlayPages`（记录各可见页 `intersectionRatio`），当页面离开视口且已加载图片时释放 `img.removeAttribute("src")` 并清除 `stage.dataset.imgLoaded`。
+    5. `getVisibleOverlayPageIndex()` 直接读取 `this.visibleOverlayPages` 中 `intersectionRatio` 最大者，不再遍历全部页面调用 `getBoundingClientRect()`。
+  - `tests/performance.test.cjs`（新增）：构造 30 页 × 300 段合成数据验证上述 5 项优化并输出量化对比。
+  - `tests/translation.test.cjs`、`tests/providers-and-sdt.test.cjs`：在直接篡改 mock `settings` 对象后补充 `view.invalidateConfigCache()` 以适配配置缓存。
+- **量化前后对比（模拟环境 30 页 × 300 段）**：
+  - 单页覆盖层渲染 `translationKey` 调用次数：优化前 `300` 次/页 → 优化后 `10` 次/页；同页二次渲染 `Zotero.Prefs.get` 调用 `0` 次、`md5` 调用 `0` 次。
+  - 批量翻译 50 段写盘次数：优化前 `50` 次 → 优化后 `1` 次（防抖 + `runBatch` 结束 `flushSave()`）。
+  - `renderedPages` 缓存上限：优化前无上限 → 优化后稳定 `<= 8` 页（连续渲染 15 页后仍为 `8` 页）。
+- **测试命令与结果**：
+  - `node --check bootstrap.js && node --check content/core.js && node --check content/plugin.js && node --check tests/integration-harness.js`：全部通过。
+  - `for f in tests/*.test.cjs; do node "$f"; done`：全部 8 组 Node 测试（含 `tests/performance.test.cjs`）通过（模拟环境，未联网）。
+- **未验证项**：本任务未执行 `scripts/build.py` 打包及真实 Zotero 10.0.9 集成测试（留待 T6 统一验证）。
+
 
 
 

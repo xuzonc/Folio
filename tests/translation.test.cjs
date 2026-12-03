@@ -17,14 +17,14 @@ const zh={textContent:'',classList:{remove(){}}};view.nodes.set('p1',{zh});
 (async()=>{
   await view.translate(paragraph);assert.equal(zh.textContent,'中文译文');assert.equal(requests,1);assert.equal(writes,1);
   await view.translate(paragraph);assert.equal(requests,1,'cached translation must not spend another API call');
-  settings.model='other-model';realm.fetch=async()=>({ok:false,status:401});
+  settings.model='other-model';view.invalidateConfigCache();realm.fetch=async()=>({ok:false,status:401});
   await assert.rejects(()=>view.translate(paragraph),/HTTP 401/);assert.equal(view.busy,false);
   assert.equal(Object.keys(view.cache).length,1,'failed translations must not be cached');
   realm.fetch=async()=>({ok:true,json:async()=>({
     choices:[{finish_reason:'length',message:{content:'不完整译文'}}]
   })});
   await assert.rejects(()=>view.translate(paragraph),/截断/);
-  settings.base='http://localhost:11434/v1';
+  settings.base='http://localhost:11434/v1';view.invalidateConfigCache();
   const loginStore=context.Services.logins;
   loginStore.findLogins=(_origin,_url,scope)=>scope==='openai'
     ? [{username:'api',password:'fake-test-key'}] : [];
@@ -37,7 +37,7 @@ const zh={textContent:'',classList:{remove(){}}};view.nodes.set('p1',{zh});
   };
   await view.translate(paragraph);
   assert.equal(zh.textContent,'本地译文');
-  settings.base='https://custom-translation.example/v1';
+  settings.base='https://custom-translation.example/v1';view.invalidateConfigCache();
   realm.fetch=async()=>{throw new Error('A prior endpoint key must never be sent here');};
   await assert.rejects(()=>view.translate(paragraph),/当前地址的密钥/);
   view.batch=true;await assert.rejects(()=>view.translate(paragraph),/正在翻译/);
