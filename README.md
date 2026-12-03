@@ -24,7 +24,7 @@
    - 顶部提供 **「双语 / 仅译 / 仅英」** 一键切换，以及 **12–28 px 字号**调节。
    - 文末参考文献自动识别并折叠为 **「参考文献（N 条 · 点击展开）」**，且点击 **「译全文」** 时会自动跳过参考文献与公式块，节省额度。
 3. **右栏：原生 PDF 自动跳到图所在页**（双栏模式）：
-   - 右栏始终是 Zotero 自带的 PDF 视图，可以自由上下滚动、原生缩放，插件不再裁剪图表卡片。
+   - 右栏始终是 Zotero 自带的 PDF 视图，可以自由上下滚动、原生缩放。
    - 点击左栏中引用 `Figure X` / `Fig. X` / `Table X` 的段落（或正文中的图号链接、段落底部的图号标签如 `Fig. 1`）时，右栏立即跳到该图**图片所在页**；滚动左栏时，停留约 220 ms 后自动跳转。段落未引用新图表时右栏保持不动。
    - 右栏工具栏左侧：`‹` / 下拉框 / `›` 依次切换全文图表，下拉项标注页码（如 `Fig. 2 · P5`）。图片和图注分处两页时标为 `图P9 / 注P10`，并显示 **「看图注(P10)」/「看图片(P9)」** 按钮，用来在两页之间切换。
    - 右栏工具栏右侧：`−` / 百分比输入框（25%–400%）/ `+` 调整 PDF 缩放，**「适宽」** 使页面宽度适配右栏，**「定位本段」** 跳到左栏当前段落所在页。
@@ -67,28 +67,4 @@
 
 ---
 
-## 四、测试与使用边界
-
-- 最新的隔离 Zotero 10.0.9 测试记录见 [合成 PDF 报告（0.7.0）](tests/reports/zotero-10.0.9-v0.7.0.json)；公开 14 页双栏论文的历史基线见 [公开论文报告（0.5.0）](tests/reports/zotero-10.0.9-v0.5.0-public.json)，该报告针对旧版右栏图表裁剪方案，0.6.x / 0.7.0 尚未用公开论文复测。测试覆盖插件加载、正文显示、寻图跳页和基本交互，翻译服务只用模拟响应，未把待译文字发给外部服务。
-- 遇到图注与图片分居相邻页时，下拉框会分别标出图页和图注页，可用「看图注 / 看图片」切换核对。纯矢量图或无图注的图仍可能定位不准，此时可直接在右栏滚动 PDF 查看。
-- 段落重排和图表边界仍依赖 Zotero SDT 和 PDF 版面。扫描件需要先做 OCR。复杂排版、跨多页或图注缺失的情况可能仍需查看原始 PDF。
-- 默认模型以服务商文档为准。本文档所列额度、可用模型和价格由服务商维护。 [DeepSeek](https://api-docs.deepseek.com/updates/) · [Gemini](https://ai.google.dev/gemini-api/docs/deprecations) · [Claude](https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide)
-
----
-
-## 五、开发与构建命令
-
-```sh
-node --check bootstrap.js
-node --check content/core.js
-node --check content/plugin.js
-node tests/bootstrap.test.cjs
-node tests/core.test.cjs
-node tests/translation.test.cjs
-node tests/free-translation.test.cjs
-node tests/providers-and-sdt.test.cjs
-python3 scripts/build.py
-python3 tests/package.test.py
-python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf --expected-figures 2
-python3 tests/run_zotero_integration.py --article /path/to/s41420-025-02619-1.pdf --report-suffix=-public --expected-figures 7 --capture
-```
+**Note：**作者非计算机专业，本项目从实际阅读文献过程中的需求出发，找了很多内置翻译插件都没有满足我的这两个需求，所以自己搞一个，代码在 AI 辅助下完成开发。欢迎通过 xuzhen2717@gmail.com 反馈问题、需求和建议，后续会根据实际需求和反馈持续优化。
