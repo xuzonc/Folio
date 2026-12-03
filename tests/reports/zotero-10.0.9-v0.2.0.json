@@ -1,0 +1,130 @@
+{
+  "version": "10.0.9",
+  "checks": [
+    {
+      "name": "CSS loaded as text",
+      "pass": true
+    },
+    {
+      "name": "Tools menu registered",
+      "pass": true
+    },
+    {
+      "name": "PDF toolbar button exists",
+      "pass": true
+    },
+    {
+      "name": "Reading view opened through toolbar click",
+      "pass": true
+    },
+    {
+      "name": "Uses native reading mode",
+      "pass": true
+    },
+    {
+      "name": "Paragraph extraction",
+      "pass": true
+    },
+    {
+      "name": "Whole Figure 1 caption found",
+      "pass": true
+    },
+    {
+      "name": "Figure 1C maps to whole Figure 1",
+      "pass": true
+    },
+    {
+      "name": "Original PDF page renders",
+      "pass": true
+    },
+    {
+      "name": "Settings dialog opens",
+      "pass": true
+    },
+    {
+      "name": "Provider options",
+      "pass": true
+    },
+    {
+      "name": "Free service needs no key",
+      "pass": true
+    },
+    {
+      "name": "Whole figure crop dialog opens",
+      "pass": true
+    },
+    {
+      "name": "Saved whole figure crop renders",
+      "pass": true
+    },
+    {
+      "name": "Whole figure coordinates persist",
+      "pass": true
+    },
+    {
+      "name": "Two-column layout has positive dimensions",
+      "pass": true
+    },
+    {
+      "name": "Return to PDF",
+      "pass": true
+    },
+    {
+      "name": "Tools menu reopens reading view",
+      "pass": true
+    },
+    {
+      "name": "Real paper native paragraph count preserved",
+      "pass": true
+    },
+    {
+      "name": "Real paper every paragraph matches native text",
+      "pass": true
+    },
+    {
+      "name": "Real paper has substantial full paragraphs",
+      "pass": true
+    },
+    {
+      "name": "Brand name shown",
+      "pass": true
+    },
+    {
+      "name": "Shutdown removes toolbar button",
+      "pass": true
+    },
+    {
+      "name": "Shutdown removes menu",
+      "pass": true
+    }
+  ],
+  "errors": [],
+  "layout": {
+    "root": [
+      1000,
+      522
+    ],
+    "left": [
+      615.38330078125,
+      434.3999938964844
+    ],
+    "right": [
+      384.6166687011719,
+      434.3999938964844
+    ]
+  },
+  "realPaper": {
+    "pages": 14,
+    "paragraphs": 73,
+    "nativeParagraphs": 73,
+    "contentBlocks": 130,
+    "longParagraphs": 55,
+    "parser": "zotero-native-reading-mode"
+  },
+  "pass": true,
+  "pluginVersion": "0.2.0",
+  "testMode": "Real Zotero headless / fresh isolated profile, no document translation requests",
+  "packageSHA256": "40f9d9092d1b0c8fe9b7474ca2496740cc954573dfbee8e80fbd84b738753879",
+  "releaseSourceMatchesTestedSource": true,
+  "processExitCode": 0
+}

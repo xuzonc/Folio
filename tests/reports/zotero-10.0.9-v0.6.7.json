@@ -1,0 +1,208 @@
+{
+  "version": "10.0.9",
+  "checks": [
+    {
+      "name": "CSS loads as text",
+      "pass": true
+    },
+    {
+      "name": "Tools menu registered",
+      "pass": true
+    },
+    {
+      "name": "PDF toolbar button exists",
+      "pass": true
+    },
+    {
+      "name": "Button opens bilingual view",
+      "pass": true
+    },
+    {
+      "name": "Native SDT parser active",
+      "pass": true
+    },
+    {
+      "name": "Paragraph text preserved",
+      "pass": true
+    },
+    {
+      "name": "No cluttered per-paragraph prompt text",
+      "pass": true
+    },
+    {
+      "name": "Original PDF iframe reused without moving",
+      "pass": true
+    },
+    {
+      "name": "Display mode switches to English-only",
+      "pass": true
+    },
+    {
+      "name": "Display mode switches back to bilingual",
+      "pass": true
+    },
+    {
+      "name": "PDF overlay translation mode shows left translated PDF and right original PDF",
+      "pass": true
+    },
+    {
+      "name": "PDF overlay left page renders cleanly via native renderer",
+      "pass": true
+    },
+    {
+      "name": "Switching back to split mode restores dual pane",
+      "pass": true
+    },
+    {
+      "name": "Right pane defaults to native scrollable PDF",
+      "pass": true
+    },
+    {
+      "name": "Native PDF viewport aligned with right pane",
+      "pass": true
+    },
+    {
+      "name": "Original PDF page canvas renders",
+      "pass": true
+    },
+    {
+      "name": "PDF receives pointer hit testing through overlay",
+      "pass": true
+    },
+    {
+      "name": "Native mouse drag adjusts divider ratio",
+      "pass": true
+    },
+    {
+      "name": "Font selector changes rendered English size",
+      "pass": true
+    },
+    {
+      "name": "Font and split preferences persist",
+      "pass": true
+    },
+    {
+      "name": "Compact toolbar height at 1000px viewport",
+      "pass": true
+    },
+    {
+      "name": "Top-bar quick engine switcher present",
+      "pass": true
+    },
+    {
+      "name": "Settings dialog opens",
+      "pass": true
+    },
+    {
+      "name": "All 9 translation providers present",
+      "pass": true
+    },
+    {
+      "name": "OpenAI presets shown on provider switch",
+      "pass": true
+    },
+    {
+      "name": "Local preset fills endpoint",
+      "pass": true
+    },
+    {
+      "name": "Provider switch restores edited endpoint",
+      "pass": true
+    },
+    {
+      "name": "Help user-guide dialog opens",
+      "pass": true
+    },
+    {
+      "name": "Long paper extracts substantial body paragraphs",
+      "pass": true
+    },
+    {
+      "name": "Long paper extracts paired figures or tables",
+      "pass": true
+    },
+    {
+      "name": "Displayed body text agrees with translation source for merged paragraphs",
+      "pass": true
+    },
+    {
+      "name": "All expected numbered figures are identified",
+      "pass": true
+    },
+    {
+      "name": "Every identified numbered figure and table has a nonblank crop",
+      "pass": true
+    },
+    {
+      "name": "Figure selector updates active figure",
+      "pass": true
+    },
+    {
+      "name": "Activating paragraph auto-matches right pane figure",
+      "pass": true
+    },
+    {
+      "name": "Right PDF scrolls independently of left text",
+      "pass": true
+    },
+    {
+      "name": "Appearance restored in another document",
+      "pass": true
+    },
+    {
+      "name": "Shutdown removes plugin toolbar button",
+      "pass": true
+    },
+    {
+      "name": "Shutdown removes menu",
+      "pass": true
+    },
+    {
+      "name": "Shutdown restores original PDF layout",
+      "pass": true
+    }
+  ],
+  "errors": [],
+  "figures": [
+    {
+      "key": "fig:1",
+      "page": 1,
+      "captionPage": 1,
+      "estimated": false,
+      "images": 1
+    },
+    {
+      "key": "fig:2",
+      "page": 2,
+      "captionPage": 2,
+      "estimated": false,
+      "images": 1
+    },
+    {
+      "key": "table:1",
+      "page": 3,
+      "captionPage": 3,
+      "estimated": false,
+      "images": 1
+    }
+  ],
+  "capture": "reader-preview.png",
+  "realPaper": {
+    "pages": 4,
+    "bodyParagraphs": 10,
+    "figuresExtracted": 3,
+    "mergedParagraphs": 0,
+    "parser": "zotero-native-reading-mode"
+  },
+  "layout": {
+    "toolbarHeight": 40,
+    "leftWidth": 550,
+    "rightWidth": 445
+  },
+  "pass": true,
+  "pluginVersion": "0.6.7",
+  "testMode": "Real Zotero headless / fresh isolated profile, no document translation requests",
+  "packageSHA256": "e9c4ed5cdccb744ba9266b488e1a207a0ff36f1fa20224dbc157d1358ca426b2",
+  "releaseSourceMatchesTestedSource": true,
+  "processExitCode": 0
+}

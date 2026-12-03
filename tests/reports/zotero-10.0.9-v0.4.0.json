@@ -1,0 +1,159 @@
+{
+  "version": "10.0.9",
+  "checks": [
+    {
+      "name": "CSS loads as text",
+      "pass": true
+    },
+    {
+      "name": "Tools menu registered",
+      "pass": true
+    },
+    {
+      "name": "PDF toolbar button exists",
+      "pass": true
+    },
+    {
+      "name": "Button opens bilingual view",
+      "pass": true
+    },
+    {
+      "name": "Native SDT parser active",
+      "pass": true
+    },
+    {
+      "name": "Paragraph text preserved",
+      "pass": true
+    },
+    {
+      "name": "No cluttered per-paragraph prompt text",
+      "pass": true
+    },
+    {
+      "name": "Original PDF iframe reused without moving",
+      "pass": true
+    },
+    {
+      "name": "Display mode switches to English-only",
+      "pass": true
+    },
+    {
+      "name": "Display mode switches back to bilingual",
+      "pass": true
+    },
+    {
+      "name": "Right pane defaults to figure mode",
+      "pass": true
+    },
+    {
+      "name": "Right pane switches to original PDF mode",
+      "pass": true
+    },
+    {
+      "name": "Native PDF viewport aligned with right pane",
+      "pass": true
+    },
+    {
+      "name": "Original PDF page canvas renders",
+      "pass": true
+    },
+    {
+      "name": "PDF receives pointer hit testing through overlay",
+      "pass": true
+    },
+    {
+      "name": "Right pane switches back to figure mode",
+      "pass": true
+    },
+    {
+      "name": "Native mouse drag adjusts divider ratio",
+      "pass": true
+    },
+    {
+      "name": "Font selector changes rendered English size",
+      "pass": true
+    },
+    {
+      "name": "Font and split preferences persist",
+      "pass": true
+    },
+    {
+      "name": "Compact toolbar height at 1000px viewport",
+      "pass": true
+    },
+    {
+      "name": "Settings dialog opens",
+      "pass": true
+    },
+    {
+      "name": "All 9 translation providers present",
+      "pass": true
+    },
+    {
+      "name": "Help user-guide dialog opens",
+      "pass": true
+    },
+    {
+      "name": "Long paper extracts substantial body paragraphs",
+      "pass": true
+    },
+    {
+      "name": "Long paper extracts paired figures or tables",
+      "pass": true
+    },
+    {
+      "name": "Right pane renders cropped figure image",
+      "pass": true
+    },
+    {
+      "name": "Figure zoom 200% enlarges rendered figure",
+      "pass": true
+    },
+    {
+      "name": "Figure fit resets fit mode",
+      "pass": true
+    },
+    {
+      "name": "Activating paragraph auto-matches right pane figure",
+      "pass": true
+    },
+    {
+      "name": "Right PDF scrolls independently of left text",
+      "pass": true
+    },
+    {
+      "name": "Appearance restored in another document",
+      "pass": true
+    },
+    {
+      "name": "Shutdown removes plugin toolbar button",
+      "pass": true
+    },
+    {
+      "name": "Shutdown removes menu",
+      "pass": true
+    },
+    {
+      "name": "Shutdown restores original PDF layout",
+      "pass": true
+    }
+  ],
+  "errors": [],
+  "realPaper": {
+    "pages": 4,
+    "bodyParagraphs": 10,
+    "figuresExtracted": 3,
+    "parser": "zotero-native-reading-mode"
+  },
+  "layout": {
+    "toolbarHeight": 38,
+    "leftWidth": 550,
+    "rightWidth": 444
+  },
+  "pass": true,
+  "pluginVersion": "0.4.0",
+  "testMode": "Real Zotero headless / fresh isolated profile, no document translation requests",
+  "packageSHA256": "e72ad1b04ac41a5bffa6552b51bd5dfa07b240203368f8502e985f237a437d5a",
+  "releaseSourceMatchesTestedSource": true,
+  "processExitCode": 0
+}

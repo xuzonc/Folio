@@ -1,0 +1,97 @@
+{
+  "version": "10.0.9",
+  "checks": [
+    {
+      "name": "CSS loaded as text",
+      "pass": true
+    },
+    {
+      "name": "Tools menu registered",
+      "pass": true
+    },
+    {
+      "name": "PDF toolbar button exists",
+      "pass": true
+    },
+    {
+      "name": "Reading view opened through toolbar click",
+      "pass": true
+    },
+    {
+      "name": "Paragraph extraction",
+      "pass": true
+    },
+    {
+      "name": "Whole Figure 1 caption found",
+      "pass": true
+    },
+    {
+      "name": "Figure 1C maps to whole Figure 1",
+      "pass": true
+    },
+    {
+      "name": "Original PDF page renders",
+      "pass": true
+    },
+    {
+      "name": "Settings dialog opens",
+      "pass": true
+    },
+    {
+      "name": "Provider options",
+      "pass": true
+    },
+    {
+      "name": "Whole figure crop dialog opens",
+      "pass": true
+    },
+    {
+      "name": "Saved whole figure crop renders",
+      "pass": true
+    },
+    {
+      "name": "Whole figure coordinates persist",
+      "pass": true
+    },
+    {
+      "name": "Two-column layout has positive dimensions",
+      "pass": true
+    },
+    {
+      "name": "Return to PDF",
+      "pass": true
+    },
+    {
+      "name": "Tools menu reopens reading view",
+      "pass": true
+    },
+    {
+      "name": "Shutdown removes toolbar button",
+      "pass": true
+    },
+    {
+      "name": "Shutdown removes menu",
+      "pass": true
+    }
+  ],
+  "errors": [],
+  "layout": {
+    "root": [
+      1000,
+      522
+    ],
+    "left": [
+      615.38330078125,
+      434.3999938964844
+    ],
+    "right": [
+      384.6166687011719,
+      434.3999938964844
+    ]
+  },
+  "pass": true,
+  "pluginVersion": "0.1.3",
+  "testMode": "Zotero 10.0.9 headless, isolated profile, synthetic PDF; no paid API requests",
+  "packageSHA256": "233cc6999c6aae1aba72b29534f4bb76278a53f4da1656804fd0d7c2b6953c99",
+  "releaseSourceMatchesTestedSource": true
+}

@@ -1,0 +1,10 @@
+{
+  "provider": "MyMemory",
+  "endpoint": "https://api.mymemory.translated.net/get",
+  "requestText": "This study examines cancer cells.",
+  "langpair": "en|zh-CN",
+  "responseStatus": 200,
+  "translatedText": "本研究旨在研究癌细胞。",
+  "quotaFinished": false,
+  "scope": "Synthetic sentence only; no user document text sent."
+}

@@ -1,0 +1,194 @@
+{
+  "version": "10.0.9",
+  "checks": [
+    {
+      "name": "CSS loads as text",
+      "pass": true
+    },
+    {
+      "name": "Tools menu registered",
+      "pass": true
+    },
+    {
+      "name": "PDF toolbar button exists",
+      "pass": true
+    },
+    {
+      "name": "Button opens bilingual view",
+      "pass": true
+    },
+    {
+      "name": "Native paragraph parser retained",
+      "pass": true
+    },
+    {
+      "name": "Paragraph text preserved",
+      "pass": true
+    },
+    {
+      "name": "Original PDF iframe reused without moving",
+      "pass": true
+    },
+    {
+      "name": "Right pane is PDF rather than native text mode",
+      "pass": true
+    },
+    {
+      "name": "Figure extraction UI removed",
+      "pass": true
+    },
+    {
+      "name": "Original PDF frame enabled",
+      "pass": true
+    },
+    {
+      "name": "Native PDF viewport aligned with right pane",
+      "pass": true
+    },
+    {
+      "name": "Original PDF page canvas renders",
+      "pass": true
+    },
+    {
+      "name": "PDF receives pointer hit testing through overlay",
+      "pass": true
+    },
+    {
+      "name": "Native mouse drag adjusts divider ratio",
+      "pass": true
+    },
+    {
+      "name": "PDF plus and minus buttons change native scale",
+      "pass": true
+    },
+    {
+      "name": "PDF percent input sets native scale",
+      "pass": true
+    },
+    {
+      "name": "Fit width uses native PDF viewer",
+      "pass": true
+    },
+    {
+      "name": "Font selector changes rendered English size",
+      "pass": true
+    },
+    {
+      "name": "Font selector changes rendered Chinese size",
+      "pass": true
+    },
+    {
+      "name": "Keyboard separator changes split ratio",
+      "pass": true
+    },
+    {
+      "name": "Changing split ratio resizes left pane",
+      "pass": true
+    },
+    {
+      "name": "Changing split ratio keeps PDF aligned",
+      "pass": true
+    },
+    {
+      "name": "Font and split preferences persist",
+      "pass": true
+    },
+    {
+      "name": "Compact toolbar height at 1000px viewport",
+      "pass": true
+    },
+    {
+      "name": "Settings dialog opens",
+      "pass": true
+    },
+    {
+      "name": "Three translation providers retained",
+      "pass": true
+    },
+    {
+      "name": "Free provider requires no key",
+      "pass": true
+    },
+    {
+      "name": "Return to PDF restores native viewport",
+      "pass": true
+    },
+    {
+      "name": "Tools menu reopens bilingual layout",
+      "pass": true
+    },
+    {
+      "name": "Real paper paragraph count matches native reader",
+      "pass": true
+    },
+    {
+      "name": "Real paper every paragraph matches native text",
+      "pass": true
+    },
+    {
+      "name": "Real paper contains complete long paragraphs",
+      "pass": true
+    },
+    {
+      "name": "Appearance restored in another document",
+      "pass": true
+    },
+    {
+      "name": "Right PDF scrolls independently of left text",
+      "pass": true
+    },
+    {
+      "name": "Original PDF page navigation works",
+      "pass": true
+    },
+    {
+      "name": "Brand name retained",
+      "pass": true
+    },
+    {
+      "name": "Shutdown removes plugin toolbar button",
+      "pass": true
+    },
+    {
+      "name": "Shutdown removes menu",
+      "pass": true
+    },
+    {
+      "name": "Shutdown restores original PDF layout",
+      "pass": true
+    }
+  ],
+  "errors": [],
+  "pointerHit": {
+    "tag": "IFRAME",
+    "id": "",
+    "className": "loaded",
+    "source": "pdf/web/viewer.html",
+    "sameNode": true,
+    "originalTag": "IFRAME"
+  },
+  "layout": {
+    "toolbarHeight": 35,
+    "leftWidth": 500,
+    "rightWidth": 493,
+    "pdfViewport": [
+      507,
+      90.39999389648438,
+      493,
+      472.6000061035156
+    ]
+  },
+  "realPaper": {
+    "pages": 14,
+    "paragraphs": 73,
+    "nativeParagraphs": 73,
+    "longParagraphs": 55,
+    "parser": "zotero-native-reading-mode"
+  },
+  "pass": true,
+  "pluginVersion": "0.3.0",
+  "testMode": "Real Zotero headless / fresh isolated profile, no document translation requests",
+  "packageSHA256": "3ca14e26eb0bb9db61f44d71d52dba1fb33c0c56082c4f9f7b38165b3132de6c",
+  "releaseSourceMatchesTestedSource": true,
+  "processExitCode": 0
+}

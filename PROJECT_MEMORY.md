@@ -1,0 +1,253 @@
+# 项目记忆
+
+## 当前交接状态（2026-12-04，0.6.7）
+
+- **目标与安装包**：Folio（原名知译 · PaperLoom），面向 Zotero 10.0.9。当前发布包为 `dist/retero-0.6.7.xpi`，正式源码为 `manifest.json`、`bootstrap.js` 和 `content/`。插件 ID 为 `retero@local.reader`，设置键为 `retero.settings`，缓存目录为 `retero`。
+- **双模式阅读 + 跨页寻图审计修复**：顶栏提供 `双栏 | PDF 译文` 一键切换：
+  - `双栏` 模式：左栏为去噪/合段后的极简正文（`双语 | 仅译 | 仅英`），滚动或点击引用图表的段落时（220ms 防抖），右栏 Zotero 原生可滚动 PDF 自动跳转到**图片所在页**。`core.js` 支持前后页双向寻图（`pIdx - 1` 与 `pIdx + 1`）及连续附图配对，`plugin.js` 新增 `refineCrossPageFigureLocations` 基于 PDF.js `getOperatorList` 图像/矢量指令计数复核纯矢量跨页图；当图与图注分处两页时，下拉框标明 `图P9 / 注P10` 并提供一键「看图注 / 看图片」切换。
+  - `PDF 译文` 模式：左栏为全文档连续垂直滚动的原版式覆盖译文流（优先高分 `_pdfRenderer`，按左栏/右栏/通栏独立覆盖不串栏，「译本页」覆盖可视页及跨页续段，「译全文」实时刷新覆盖框），右栏同步展示原版 Zotero PDF。
+  - **审计清理**：修复快捷切换引擎时旧 `renderFigureCaption` 空引用报错、自定义域名密钥检查参数遗漏、首次点 `−/+` 缩放 `pdfViewer` 未初始化及 `settings` 保存遗漏 `legacyCredentialOrigins`，清理约 280 行历史冗余死代码。
+- **图表**：编号图注优先匹配，先找符合栏位和邻近关系的同页图块，再尝试上一页较大的图块。扩展裁剪尝试保留面板和边缘标签，空白或失败时尝试其他候选或原生 SDT 裁剪，仍无法定位时提供原始 PDF。图页和图注页分离时分别标记。公开论文 Fig. 4、6、7 的图位于图注上一页，复测均恢复。
+- **翻译与外观**：9 种服务按类选择，各自保存接口、模型和应用 ID。OpenAI 兼容预设包括本机 Ollama。密钥按服务和网络来源存取，对当前旧设置的同来源密钥保留兼容。译文按服务、地址、模型和原文缓存。前端采用暖纸色（`#faf7f0`）+ 墨蓝强调色（`#3d5a80`）学术阅读风格：英文衬线（Iowan Old Style / Charter / Georgia，行高 1.7）、中文黑体（行高 1.9、两端对齐）、1.1em 段落间距、去竖线译文、磨砂顶栏及卡片阴影图表。
+- **验证**：Node 5 组测试、JS 语法、XPI 归档和本机 Zotero 10.0.9 隔离测试（40/40，含无头截图核看）通过。合成 PDF 报告位于 `tests/reports/zotero-10.0.9-v0.6.7.json`；公开 14 页双栏论文历史基线位于 `tests/reports/zotero-10.0.9-v0.5.0-public.json`。
+- **边界**：翻译服务以模拟响应验证。扫描件需先 OCR。复杂跨多页图表和无图注的纯矢量图仍依赖原生 PDF 供核对。用户正式库和正式插件配置未用于本轮测试。
+- **复现与接手**：先读 `AGENTS.md`、`README.md` 和本节。按 README 运行包检查和隔离 Zotero 测试。后续如遇具体版面误判，先记录页码、SDT 块类别及坐标，再针对样例修正。
+
+## 2026-11-27：需求与可行性初步确认
+
+- 目标：开发 Zotero 文献翻译插件。用户消息中的 rotero 暂按 Zotero 理解。
+- 布局：左右两栏，左侧上下分别显示英文原文和中文译文，右侧显示当前段落引用的论文 Figure。
+- 翻译服务：支持用户配置 DeepSeek 或 OpenAI API。
+- 建议方案（尚未获用户选定）：从 Zotero 阅读器入口打开专用阅读视图，按段落对应原文与译文；通过正文图号引用关联原始图像，支持多图切换和人工修正。
+- 关键限制：PDF 的段落顺序、完整 Figure 区域和图注需进行版面解析；扫描件需 OCR；不能承诺任意 PDF 的自动关联准确率。
+- 已核查 Zotero 官方开发文档：提供阅读器工具栏、选区菜单等扩展事件；完整三区域布局仍需开发及目标版本实测。官方文档：https://www.zotero.org/support/dev/zotero_7_for_developers
+- 当前目录原为空，尚未创建插件代码或安装包，尚未进行 Zotero 运行验证。
+- 下一步：确认目标 Zotero 版本，以及英文原文优先保留 PDF 版式还是重排段落，再实施最小可用版本。
+
+## 2026-11-27：用户确认的需求修订（覆盖前述布局建议）
+
+- 目标版本已确认：Zotero 10.0.9；本机应用 Info.plist 也验证为 10.0.9。
+- 左侧取消上下分栏，改为 PDF 解析后的连续沉浸式双语正文，英文段落后紧跟中文译文。优先集成到原阅读器内。
+- 右侧以整张 Figure 为关联单位：Figure 1A、1C、1D 均关联完整 Figure 1，不识别、裁剪或高亮子面板。引用多张主图时支持切换。
+- PDF 中完整 Figure 的边界仍需解析；不要将 PDF 内部单个图片对象或整页预览声称为已提取的完整 Figure。
+- 已创建 manifest.json、bootstrap.js 和 content/core.js 初始代码；尚无完整阅读 UI、可安装发行包或运行验证，不能作为可用插件交付。
+- 下一步：完成原阅读器内的沉浸式视图、翻译设置及整图提取与关联，再在隔离环境验证 Zotero 10.0.9。
+
+## 2026-11-27：第一版实现与最终布局确认
+
+- 用户短暂提出右侧原始 PDF 滚动方案，随后撤回；当前最终需求仍为左侧沉浸式双语正文、右侧对应完整 Figure。已移除右侧原始 PDF 的布局代码。
+- 已实现阅读器工具栏入口、段落中英显示、DeepSeek/OpenAI Chat Completions 设置、登录管理器密钥存储、段落/全文翻译、停止、缓存、图号主图归并、图注页定位、整图框选与手动添加。
+- 重要未完成边界：尚无可靠自动整图边界提取。第一版先定位图注页，首次需用户框选完整 Figure，后续自动关联复用。不可宣传为已完成全自动提图。
+- 可供试装的实验包：dist/retero-0.1.0.xpi；安装、使用及限制详见 README.md。
+- 已通过 JavaScript 语法检查，tests/core.test.cjs 和 tests/translation.test.cjs，以及 XPI 文件列表和归档完整性检查。
+- 尚未完成真实 Zotero 安装运行、视觉核对和真实 API 调用验证。下一步应验证加载与版面，再改进自动整图提取。
+
+## 2026-11-27：安装兼容性修复 0.1.1
+
+- 用户报告 0.1.0 安装提示版本无法兼容。
+- 直接检查本机 Zotero 10.0.9 的平台 omni.ja 中 modules/Extension.sys.mjs，确认插件必须提供 applications.zotero.id、update_url、strict_max_version。旧包遗漏 update_url，加载器会记录 manifestError 并将扩展判定为 invalid；这是已证实的打包缺陷，尚无用户错误日志证明它是唯一问题。
+- 修复包 dist/retero-0.1.1.xpi，兼容范围仍为 10.0.9–10.*。update_url 使用 HTTPS 保留域名 updates.invalid 占位，不存在更新服务器，当前仅支持手动更新。
+- 新增 tests/package.test.py；安装声明、HTTPS 更新安全条件、XPI 内容一致性和本机加载器要求核对通过，既有逻辑测试及 JS 语法检查通过。
+- 尚未完成 Zotero 真实安装验证，不应声称已确认能安装或能运行。
+
+## 2026-11-27：启动入口修复 0.1.2
+
+- 用户报告安装后未出现“双语阅读”。只读检查当前配置的 extensions.json 确认 0.1.1 active=true，未被禁用；读取当前阅读器 UI 也确认按钮缺失。
+- 本机 xpcom/plugins.js 明确将 rootURI 作为 addon.getResourceURI().spec 字符串传给 bootstrap。旧代码错误读取 data.rootURI.spec，导致脚本路径无效。0.1.2 已修复为兼容字符串及 URI 对象，同时去除启动时对主窗口 URL 的依赖。
+- 新增“工具 → Retero 双语阅读”菜单及主窗口加载/卸载生命周期入口；保留 PDF 阅读器工具栏按钮。
+- 新增 tests/bootstrap.test.cjs，使用真实字符串参数形状验证脚本路径、startup 和窗口回调。启动回归、既有逻辑、模拟 API、归档和语法检查全部通过。
+- 输出 dist/retero-0.1.2.xpi。尚未将新包安装进用户配置，不能声称已验证实际按钮出现。CUA 能读取当前 UI，但菜单点击遭 AXError.invalidUIElement，截图不可用。
+
+## 2026-11-27：真实第一轮测试通过，0.1.3
+
+- 用户要求直接验证至首轮通过。用本机 Zotero 10.0.9、/tmp 独立 profile/data、合成 PDF 执行真实 headless 集成测试，不修改正式库，不调用付费 API。
+- 复现启动异常：getContentsAsync(jar:...) 经 HTTP 路径抛 nsIURI.username 错误，阻断菜单/按钮注册。改为 getResourceAsync。
+- 继续复现 PDF 跨窗口 Xray 包装隐藏方法与“Permission denied to pass object to privileged code”。已通过 waiveXrays、参数 cloneInto 及文本 JSON 转本地数据解决。
+- 最终 0.1.3 通过 18/18 检查：真实按钮点击、菜单、段落、主图关联、渲染、设置、裁剪坐标保存及恢复渲染、布局、返回与卸载。测试实例正常退出。测试包核心文件与发行包逐字节一致。
+- 输出 dist/retero-0.1.3.xpi；tests/ROUND1.md 和 tests/reports/zotero-10.0.9-round1.json 保留结果与 SHA-256。
+- 测试范围限制：headless DOM 尺寸检查，非人工视觉；裁剪拖动尚未完整鼠标验证；真实 API 和用户正式配置插件共存未验证。仍不具备全自动整图边界提取。
+
+## 2026-11-27：0.2.0 四项需求实施
+
+- 用户指出段落解析差，要求内置阅读器或更准确解析、免费选项、改名以及强制交接规则。已新建 `AGENTS.md` 明确每轮更新项目记忆，并增加顶部当前状态供其他AI直接接手。
+- `content/plugin.js` 主流程改为直接读取 Zotero 原生 Reading Mode 的语义块，不再重新按行或坐标猜段。安全复制正文语义，保留上下标、斜体等；原生图块以 PDF 区域显示。原生模式不可用时失败提示，不静默降级。
+- `content/core.js` 增加按 UTF-8 字节拆分和实体解码；`plugin.js` 增加无需 Key 的 MyMemory 服务、免费额度说明与限额错误处理，保留付费服务及设置。服务缓存版本升级，避免复用旧拼段译文。
+- `manifest.json` 显示名改为知译 · PaperLoom，版本0.2.0；稳定ID与数据位置不改。
+- 新增 `tests/free-translation.test.cjs` 与可复现的 `tests/run_zotero_integration.py`；合成PDF与真实14页公开论文在全新临时配置验证，24/24通过。真实论文73个正文段落与原生逐一相同。说明范围是“与内置一致”，非独立人工校验准确率。
+- 免费接口使用人工句子通过 HTTPS 实测成功，不发送用户文献。Python 系统证书路径首试失败，随后系统 curl 使用正常证书验证成功，没有关闭证书验证。
+- 交付 `dist/retero-0.2.0.xpi`。README重写为当前使用说明，ROUND2与JSON记录测试边界、源码一致性与包SHA-256；旧报告保留作为历史。
+
+## 2026-11-27：0.3.0 右侧原始PDF与阅读控制
+
+- 用户明确覆盖旧提图需求：右侧原PDF可缩放，左侧字号、左右比例拖动及紧凑工具栏。同步更新 `AGENTS.md` 当前产品约束。
+- `content/plugin.js` 移除提图关联/框选UI，复用原PDF iframe原位显示，左侧结构化解析保持。新增字号与比例偏好、拖动/键盘分隔线、PDF缩放按钮/百分比/适宽与当前段页面定位。`reader.css` 重写为紧凑布局与原生PDF透传布局，关闭/卸载恢复原生样式。
+- 版本0.3.0，输出 `dist/retero-0.3.0.xpi`；旧Figure缓存保留，不主动删除用户旧工作。README更新为当前使用说明。
+- `tests/integration-harness.js` 更新当前验收，`run_zotero_integration.py` 仅在测试环境注入Ci供原生鼠标事件使用。真实Zotero独立配置39/39通过，含鼠标拖动分栏和原PDF hit-test。首次命中比较受Xray包装影响，改用DOM isSameNode确认同节点；测试接口通过nsIInterfaceRequestor获得windowUtils，不改运行功能。
+- 真实14页公开论文仍73段与原生逐一匹配。测试记录 `tests/ROUND3.md`、`tests/reports/zotero-10.0.9-v0.3.0.json`。四项Node测试、语法、包检查通过。无正式库写入、外部翻译调用或人工视觉检查。
+
+## 2026-11-27：0.4.0 多翻译器、极简沉浸阅读与段落联动图表缩放
+
+- **用户需求**：新增多种翻译器 API（Google 免费、百度、有道、DeepL、Gemini、Claude）；全面视觉优化及左栏极简沉浸排版；改进左栏基于内置阅读器的解析体验；右栏实现与左栏段落自动对应的图表展示与缩放查看（保留一键切回原 PDF）；补充使用说明。
+- **主要修改文件**：
+  - `content/core.js`：新增 9 种翻译服务元数据、端点校验、请求体与响应解析、纯 JS MD5 与 WebCrypto SHA-256 签名；新增 `visualReferences`、`captionMeta`、`shouldMergeParagraphs` 与 `extractDocumentFromSDT`（自动配对 Figure/Table 与图注、合并多子图区域、抽离图表至右栏、折叠参考文献、合并跨图表断句）。
+  - `content/plugin.js` & `content/reader.css` & `bootstrap.js`：重构极简阅读 UI（移除逐段占位提示，新增悬浮译按钮与「双语/仅译/仅英」切换、居中学术排版）；右栏默认「对应图表」高清裁剪渲染、按钮/`Ctrl+滚轮`/双击缩放、拖拽平移、图注翻译及「原始 PDF」一键切换；新增内置「说明」使用指南弹窗与 9 服务动态配置表单。
+  - `manifest.json`：版本升至 `0.4.0`；同步更新 `AGENTS.md` 当前产品约束、`README.md` 使用说明。
+  - `tests/providers-and-sdt.test.cjs`、`scripts/make_test_paper.py`、`tests/fixtures/academic-paper-fixture.pdf`、`tests/integration-harness.js`、`tests/ROUND4.md`。
+- **测试命令与结果**：
+  - `node --check` + 5 项 Node 单测 + `scripts/build.py` + `tests/package.test.py` 全部通过，生成 `dist/retero-0.4.0.xpi`。
+  - `python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf` 在隔离临时库执行真实 Zotero 10.0.9 无头验证，**34/34 检查通过**（exit 0），报告见 `tests/reports/zotero-10.0.9-v0.4.0.json`。
+- **未验证项**：人工桌面视觉检查、外部真实 API 网络实调、用户真实复杂期刊库本地验证。
+
+
+## 2026-12-02：接续 Carbon 的 0.5.0 开发
+
+- 接手时 Carbon 已改 `manifest.json` 及 `content/core.js`。阅读器界面、翻译设置和裁剪仍主要使用 0.4.0 的路径。
+- 完成 `content/core.js`、`content/plugin.js`、`content/reader.css`，同步升级 README 和项目规则。跨栏、跨页、反向续段链、断词、标题保留、错栏图表和来源相关密钥隔离加入现有回归测试。
+- 真实 14 页公开双栏样例为期刊原版 PDF，DOI `10.1038/s41420-025-02619-1`。初测 Fig. 4、6、7 被上一页的面板文字或误标图注抢占。编号优先后分别裁剪第 5、8、10 页真实图块，保留第 6、9、11 页的编号图注。合成文档的 2 张图与 1 张表裁剪正常。
+- 复现命令见 README。两份隔离报告记录软件版本、通过项、图页、图注页、裁剪数和包哈希。最终 XPI SHA-256 为 `5b1e5c4ed05a59943d4174efc412314b7f7b27ba66b691804cca7f32339d7045`。没有发起外部翻译请求。公开 PDF 未纳入代码或安装包。
+
+
+## 2026-12-03：0.5.0 解析重构、高精度图表裁剪、引擎快切与极简黑白美学
+
+- **用户需求**：解决 PDF 跨页与跨栏仍断开的问题并去除正文无关的 TITLE；修复部分图表（尤其纯矢量图与多子图）解析不出来的问题；优化翻译引擎与选择体验；重构前端审美，要求简洁不花哨。
+- **主要修改文件与原因**：
+  - `content/core.js`：重构 `extractDocumentFromSDT`、`shouldMergeParagraphs`、`isIrrelevantTitleOrNoise`、`solveVisualRegionForCaption` 与 `normalizeSettings`/`switchProviderSettings`；过滤 `auxiliary` 标题、`note` 脚注、跨页重复页眉、横幅标题（`TITLE`/`RESEARCH ARTICLE`/`OPEN ACCESS` 等）与前言作者机构；支持几何跨栏/跨页合段、罗马数字表格与纯矢量图障碍物边界求解；新增多引擎配置记忆与译文清洗。
+  - `content/plugin.js`：新增高分 PDF.js 渲染与白边像素自动裁剪（`renderCropViaPDFJS` / `trimCanvasInkBounds`）及空白区自动回退 `altCrops`；修复单图 `适应` 模式同时约束宽高；顶部工具栏新增分组引擎快捷切换，设置弹窗新增 OpenAI 兼容预设选择（含本地 Ollama 免密）、草稿保留、按接口域名隔离密钥、LLM 截断拒绝缓存与「测试连接」按钮。
+  - `content/reader.css`：重写为极简黑白/中性灰学术排版（36px 单行顶栏、无阴影扁平段落、克制左侧细线区分译文、移除绿色装饰胶囊与冗余横幅）。
+  - `manifest.json`、`README.md`、`tests/integration-harness.js`：版本升至 `0.5.0`，同步测试断言与说明文档。
+- **测试命令与结果**：
+  - `node --check bootstrap.js && node --check content/core.js && node --check content/plugin.js` + 5 项 Node 单测（`bootstrap.test.cjs`、`core.test.cjs`、`translation.test.cjs`、`free-translation.test.cjs`、`providers-and-sdt.test.cjs`）全部通过。
+  - `python3 scripts/build.py && python3 tests/package.test.py` 构建并校验 `dist/retero-0.5.0.xpi`（SHA-256 `e9d96c2dcca7ae8ee0f0d0424037c936b107d51b7cd630628930bc4f13c7e651`）通过。
+  - `python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf` 在隔离临时配置完成真实 Zotero 10.0.9 无头验证，**41/41 检查通过**（exit 0），报告见 `tests/reports/zotero-10.0.9-v0.5.0.json`。
+- **未验证项**：人工桌面 GUI 视觉核查、外部真实翻译 API 网络实调、用户真实复杂期刊论文库实测。
+
+
+## 2026-12-03：0.5.1 双栏长图注识别（字号 + 子图格式归并）与基因名误判修复
+
+- **用户反馈**：*Nature* 双栏论文中，图注右栏续段（以 `b, c, ... d, ... e–g, ... h, ...` 开头、无 `Fig. 1` 前缀且字号小于正文）仍被误判为正文段落；同时询问若解析仍不理想是否考虑改为 PDF 内沉浸式覆盖翻译。
+- **主要修改文件**：
+  - `content/core.js`：新增 `looksLikeCaptionContinuation`、`looksLikeStrongStandaloneLegend` 与 Pass 2b/2c，综合子图字母格式（`a,` / `b, c,` / `e–g,` / `*P < 0.05` / `Scale bar` / `mean ± s.d.`）、空间邻接（同 Y 区间邻栏或紧邻下方）及块级小字号标记，将双栏/多段图注续段自动剥离正文并合并入对应图表的 `caption`；修复 `looksLikeAuthorByline` 避免将含数字基因名（如 `Cd80, Cd86, Cd40`）的正文首段误判为作者行。
+  - `content/plugin.js`：新增 `extractBlockFontMetrics(structure)`，从 PDF.js `page.getTextContent()` 计算正文主导字号与各块中位字号并传入 `extractDocumentFromSDT`。
+  - `tests/providers-and-sdt.test.cjs`：新增 Nature 双栏长图注（`Fig. 1 | ... a, ...` + 右栏 `b, c, ... h, ...` + 含 `Cd80/Cd86` 正文）回归测试。
+  - `manifest.json`：版本升至 `0.5.1`。
+- **测试命令与结果**：
+  - 3 个 JS 语法检查 + 5 项 Node 单测 + `scripts/build.py` + `tests/package.test.py` 全部通过，产出 `dist/retero-0.5.1.xpi`。
+  - `python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf` 在隔离临时配置完成真实 Zotero 10.0.9 无头验证，**41/41 通过**（exit 0），报告见 `tests/reports/zotero-10.0.9-v0.5.1.json`。
+- **未验证项**：人工桌面 GUI 视觉核查、外部在线翻译接口实调、用户本地真实 *Nature* PDF 实测。
+
+
+## 2026-12-03：0.6.0 右栏整页图表展示、`(1)`/`（1）` 子图注过滤与「PDF 译文」原位覆盖模式
+
+- **用户需求**：右栏取消截图改为直接展示对应图表所在的整页 PDF；补全 `(1)` / `（1）` 类子图注过滤；新增可选的 PDF 内沉浸式覆盖翻译展示。
+- **主要修改文件**：
+  - `content/core.js`：扩展 `PANEL_LEAD_RE` 与 `PANEL_INLINE_RE`，支持 `(1)`、`（1）`、`(i)` 等编号子图注识别与归并。
+  - `content/plugin.js`：新增 `renderFullPageViaPDFJS` 替代区域截图，右栏直接高清渲染图表所在整页 PDF 并按页缓存；顶栏新增 `双栏 | PDF 译文` 切换与 `setViewMode`、`renderPDFOverlays`、`translateCurrentPDFPage`、`clearPDFOverlays`，支持在原 PDF 页面上原位覆盖显示中文译文、点击切换原文/译文及「译本页」。
+  - `content/reader.css`：优化顶栏单行不换行（36px 紧凑高度），确保 1000px 视口下整洁对齐。
+  - `manifest.json`、`tests/providers-and-sdt.test.cjs`、`tests/integration-harness.js`：版本升至 `0.6.0`，补充 `(1)` / `（1）` 子图注单测与 `PDF 译文` 模式集成检查。
+- **测试命令与结果**：
+  - 3 个 JS 语法检查 + 5 项 Node 单测 + `scripts/build.py` + `tests/package.test.py` 全部通过，产出 `dist/retero-0.6.0.xpi`。
+  - `python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf` 在隔离临时配置完成真实 Zotero 10.0.9 无头验证，**43/43 通过**（exit 0），报告见 `tests/reports/zotero-10.0.9-v0.6.0.json`。
+- **未验证项**：人工桌面 GUI 视觉核查、外部在线翻译接口实调、用户真实 PDF 文献库实测。
+
+
+## 2026-12-03：0.6.1 跨页寻图修复、list 型子图注过滤与「PDF 译文」左译右原并排
+
+- **用户反馈**（附 *Cell* 2021 真实截图）：
+  1. `Figure 4` 整页图在第 9 页、图注在第 10 页底部，右栏却显示了第 10 页纯文字页；
+  2. 左栏仍残留被 SDT 解析为圆点列表的 `(B) Heatmap... (F) Volcano plot...` 子图注；
+  3. 「PDF 译文」模式希望改为左边显示原版式覆盖译文、右边显示原版 PDF。
+- **主要修改文件**：
+  - `content/core.js`：取消跨页回查上一页大图时的 `captionNearPageTop` 限制，使位于页底的 *Cell* 图注也能正确定位到上一页大图；将 `list` 类型纳入 Pass 2b/2c 图注归并，并扩充 `LEGEND_BOILERPLATE_RE`（`Heatmap/Boxplots/Volcano plot showing`、`Kruskal-Wallis`、`Wilcoxon`、`Adjusted p value`）。
+  - `content/plugin.js` & `content/reader.css`：将 `PDF 译文` 模式重构为左栏 `.rt-pdf-trans-pane`（渲染 PDF 整页 + 原位白底译文覆盖层，支持翻页联动与点击译/切回原文）+ 右栏原版 Zotero PDF 并排对照。
+  - `manifest.json`、`tests/providers-and-sdt.test.cjs`、`tests/integration-harness.js`：版本升至 `0.6.1`，新增 *Cell* 跨页大图 + `list` 子图注回归单测并更新 `PDF 译文` 双栏集成检查。
+- **测试命令与结果**：
+  - 3 个 JS 语法检查 + 5 项 Node 单测 + `scripts/build.py` + `tests/package.test.py` 全部通过，产出 `dist/retero-0.6.1.xpi`。
+  - `python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf` 在隔离临时配置完成真实 Zotero 10.0.9 无头验证，**43/43 通过**（exit 0），报告见 `tests/reports/zotero-10.0.9-v0.6.1.json`。
+- **未验证项**：人工桌面 GUI 视觉核查、外部在线翻译接口实调、用户本地 *Cell* PDF 实测。
+
+
+## 2026-12-03：0.6.2 右栏改为原生可滚动 PDF 自动跳图页、修复分隔线拖动敏感度
+
+- **用户反馈**（附两张真实截图）：
+  1. 左侧栏拖动分隔线太敏感，轻微移动即触发右侧大幅缩放；
+  2. 插件手动离屏渲染 PDF 导致 *Cell* 特殊编码图像页变空白，且「PDF 译文」离屏页报「无法渲染该页 PDF」；
+  3. 明确要求右栏不要自己渲染，直接使用可滚动的原版 PDF，左栏看哪段就自动跳转到该段对应图表所在的那一页，同时允许用户随时上下滚动查看 PDF 原文。
+- **主要修改文件**：
+  - `content/plugin.js`：右栏始终保持 Zotero 原生可滚动 PDF（`#split-view`），`activate()` 与 `showFigure()` 直接调用 `reader.navigate({ pageIndex: fig.pageIndex })` 跳转至图表所在页；右栏顶栏保留 `‹ 图表选择 ›`、`− / + / 适宽` 与 `定位本段`；移除报错的离屏「PDF 译文」页，顶栏回归 `双语 | 仅译 | 仅英`（选「仅译」即左纯译文右原版 PDF）；`bindDivider()` 拖动过程中仅更新 `--rt-left`，松手后再对齐右侧 PDF 布局，并去掉 `updatePDFLayout()` 中的强制 `page-width` 反复重缩放。
+  - `manifest.json`、`tests/integration-harness.js`：版本升至 `0.6.2`，集成测试同步验证默认原生可滚动 PDF 与段落自动跳图页。
+- **测试命令与结果**：
+  - 3 个 JS 语法检查 + 5 项 Node 单测 + `scripts/build.py` + `tests/package.test.py` 全部通过，产出 `dist/retero-0.6.2.xpi`。
+  - `python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf` 在隔离临时配置完成真实 Zotero 10.0.9 无头验证，**36/36 通过**（exit 0），报告见 `tests/reports/zotero-10.0.9-v0.6.2.json`。
+- **未验证项**：人工桌面 GUI 视觉核查、外部在线翻译接口实调、用户本地 *Cell* PDF 实测。
+
+
+## 2026-12-03：0.6.3 恢复并修复「PDF 译文」原位覆盖翻译模式
+
+- **用户反馈**：明确要求保留并修复「PDF 译文」覆盖翻译模式（不能取消），与「双栏」模式共存。
+- **主要修改文件**：
+  - `content/plugin.js`：恢复顶栏 `双栏 | PDF 译文` 切换；重写 `renderFullPageViaPDFJS`，优先复用 Zotero 原生 PDF.js 已渲染页面画布（`pdfViewer.getPageView(pageIndex).canvas.toDataURL()`），未渲染页回退 Zotero 内置 `_pdfRenderer.renderRegionCrops(pageIndex, [viewRect])`，彻底解决此前跨区调用 `page.render()` 报「无法渲染该页 PDF」的问题。
+  - `manifest.json`、`tests/integration-harness.js`：版本升至 `0.6.3`，集成测试新增验证「PDF 译文」左栏底图真实渲染（`naturalWidth > 0`）与切回双栏。
+- **测试命令与结果**：
+  - 3 个 JS 语法检查 + 5 项 Node 单测 + `scripts/build.py` + `tests/package.test.py` 全部通过，产出 `dist/retero-0.6.3.xpi`。
+  - `python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf` 在隔离临时配置完成真实 Zotero 10.0.9 无头验证，**39/39 通过**（exit 0），报告见 `tests/reports/zotero-10.0.9-v0.6.3.json`。
+- **未验证项**：人工桌面 GUI 视觉核查、外部在线翻译接口实调、用户本地 *Cell* PDF 实测。
+
+
+## 2026-12-03：0.6.4 修复跨栏译文框重叠并将「PDF 译文」左栏改为连续垂直滚动流
+
+- **用户反馈**（附截图）：
+  1. 「PDF 译文」左栏中跨栏段落的译文框横向跨越中缝、与右栏译文框重叠；
+  2. 要求「PDF 译文」左栏也改为像原版 PDF 一样的连续垂直滚动形式（不再单页按钮翻页）。
+- **主要修改文件**：
+  - `content/plugin.js`：新增 `splitPageRectsByColumn(rects, viewRect)` 按左栏/右栏/通栏拆分跨栏段落坐标并按面积切分译文，彻底解决跨栏重叠；将 `renderPDFOverlays()` 重构为全文档连续垂直滚动流（`1..N` 页按宽高比占位 + `IntersectionObserver` 懒加载 `renderSingleOverlayPage`）。
+  - `manifest.json`：版本升至 `0.6.4`。
+- **测试命令与结果**：
+  - 3 个 JS 语法检查 + 5 项 Node 单测 + `scripts/build.py` + `tests/package.test.py` 全部通过，产出 `dist/retero-0.6.4.xpi`。
+  - `python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf` 在隔离临时配置完成真实 Zotero 10.0.9 无头验证，**39/39 通过**（exit 0），报告见 `tests/reports/zotero-10.0.9-v0.6.4.json`。
+- **未验证项**：人工桌面 GUI 视觉核查、外部在线翻译接口实调、用户本地 *Cell* PDF 实测。
+
+
+## 2026-12-03：0.6.5 全量代码审计、前后页双向寻图（含 PDF.js 绘制指令复核）与 5 项隐藏 Bug 修复
+
+- **用户需求**：对整体功能进行全面排查优化，修复潜在 Bug，并解决图与图注分处上下页时右栏有时跳转到图注页而非图片页的问题。
+- **主要修改文件**：
+  - `content/core.js`：升级跨页寻图为双向（先查 `pIdx - 1` 再查 `pIdx + 1`，覆盖 *Cell* 对向独立图注页），放宽邻页存在已配对图注时的误拦截以支持连续多页附图（`Fig. S1`→`S2`→`S3`），并增加纯矢量大图页低正文特征回退。
+  - `content/plugin.js`：新增 `computePageGraphicScore` 与 `refineCrossPageFigureLocations`（通过 PDF.js `getOperatorList` 统计图像与矢量路径指令，将无 SDT 图块的图注页重定向到真正的相邻图片页）；当 `pageIndex !== captionPageIndex` 时提供 `图P / 注P` 标识与「看图注 / 看图片」一键切换；增加左栏滚动阅读 220ms 防抖自动跳图页；修复切换引擎调用旧 `renderFigureCaption` 报错、`quickSwitchProvider` 自定义域名密钥检查、`pdfViewer` 懒初始化、「译本页」漏跨页续段、「译全文」实时刷新覆盖层及 `legacyCredentialOrigins` 持久化，清理约 280 行旧版残留死代码。
+  - `manifest.json`、`README.md`、`tests/providers-and-sdt.test.cjs`：版本升至 `0.6.5`，新增对向下一页大图与纯矢量跨页大图单测。
+- **测试命令与结果**：
+  - 3 个 JS 语法检查 + 5 项 Node 单测 + `scripts/build.py` + `tests/package.test.py` 全部通过，产出 `dist/retero-0.6.5.xpi`（SHA-256 `0410bfa91ea3fbc2ffc47b676cad146f8f1e6cef2f9fa9cb04ecbe11b6a03817`）。
+  - `python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf` 在隔离临时配置完成真实 Zotero 10.0.9 无头验证，**39/39 通过**（exit 0），报告见 `tests/reports/zotero-10.0.9-v0.6.5.json`。
+- **未验证项**：人工桌面 GUI 视觉核查、外部在线翻译接口实调、用户本地真实多期刊 PDF 文献库实测。
+
+
+## 2026-12-04：0.6.6 前端学术阅读风格升级（暖纸色、墨蓝主题色、衬线与中文排版、间距优化）
+
+- **用户需求**：按既定前端风格修改清单升级最新版本外观，兼顾学术简洁感与温和易读性（颜色、字体、间距、当前段高亮、工具栏与图表区细节）。
+- **主要修改文件**：
+  - `content/reader.css`：
+    1. 颜色体系：以暖纸色（`--rt-paper: #faf7f0`、`--rt-surface: #fffdf8`、`--rt-studio: #f1ede4`、`--rt-border: #e8e2d6`）与暖墨文字（`--rt-ink: #2b2a27`、`--rt-ink-2: #4a4740`）替换全部冷色调 zinc 灰，引入唯一墨蓝主题色（`--rt-accent: #3d5a80`）及柔和选区高亮；
+    2. 字体排版：根字号升至 `13px` 并开启 `-webkit-font-smoothing: antialiased`；英文正文与标题统一采用 `"Iowan Old Style", Charter, Georgia, "Noto Serif", serif`（行高 `1.7`、开启 kerning/ligature），标题加 `40px × 2px` 墨蓝短下划线；中文译文采用 `0.94×` 字号、`1.9` 行高、`0.02em` 字距与两端对齐；
+    3. 间距与当前段样式：`.rt-stream` 宽 `68ch`、左栏顶部留白 `48px`、段落底距 `1.1em`、中英文间距 `0.55em`、章节标题上距 `2.2em`、参考文献上距 `48px`；去掉中文译文左侧竖线，当前段采用 `--rt-accent-soft` 背景与 `3px` 墨蓝左边框；
+    4. 工具栏与图表/PDF 译文区：顶栏高度 `40px`、半透明暖白磨砂背景、控件圆角 `6px`/高度 `28px`、图表卡片与 PDF 译文页改用暖调阴影、图注改用 `14px` 衬线与墨蓝加粗标签、PDF 译文覆盖框改用暖白底。
+  - `manifest.json`、`README.md`：版本升至 `0.6.6`。
+- **测试命令与结果**：
+  - `python3 scripts/build.py` 与 `python3 tests/package.test.py` 通过，产出 `dist/retero-0.6.6.xpi`。
+  - `node --check bootstrap.js`、`node --check content/core.js`、`node --check content/plugin.js` 及 5 组 Node 单测（`bootstrap.test.cjs`、`core.test.cjs`、`translation.test.cjs`、`free-translation.test.cjs`、`providers-and-sdt.test.cjs`）全部通过。
+  - `python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf --expected-figures 2 --capture` 在隔离临时配置完成真实 Zotero 10.0.9 无头验证，**40/40 通过**（exit 0），报告见 `tests/reports/zotero-10.0.9-v0.6.6.json`；已核看无头截图确认暖纸底色、墨蓝主题色、标题短线及衬线排版渲染正常。
+- **未验证项**：人工在桌面 GUI 中交互核看「仅译」「仅英」「PDF 译文」模式及暗色场景（第 6 节多主题切换本次未纳入）。
+
+
+## 2026-12-04：0.6.7 插件显示名称更名为 Folio
+
+- **用户需求**：将插件显示名称更换为简短英文名 `Folio`（保留原有插件 ID `retero@local.reader`、设置键 `retero.settings` 与缓存目录 `retero`）。
+- **主要修改文件**：
+  - `manifest.json`：`"name"` 改为 `"Folio"`，版本升至 `0.6.7`。
+  - `content/plugin.js`：将顶栏品牌文字（`.rt-brand`）、工具菜单项（`Folio · 双语阅读`）、按钮提示、弹窗标题与使用说明标题更新为 `Folio`。
+  - `README.md`：更新标题、安装包路径为 `dist/retero-0.6.7.xpi` 及菜单入口名称。
+- **测试命令与结果**：
+  - `python3 scripts/build.py` 与 `python3 tests/package.test.py` 通过，产出 `dist/retero-0.6.7.xpi`。
+  - `node --check`（3 个 JS 文件）及 5 组 Node 单测全部通过。
+  - `python3 tests/run_zotero_integration.py --article tests/fixtures/academic-paper-fixture.pdf --expected-figures 2 --capture` 在隔离临时配置完成真实 Zotero 10.0.9 无头验证，**40/40 通过**（exit 0），报告见 `tests/reports/zotero-10.0.9-v0.6.7.json`。
+- **未验证项**：人工桌面 GUI 核看菜单项与使用说明弹窗文字。
+
+

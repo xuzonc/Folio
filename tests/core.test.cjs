@@ -1,0 +1,21 @@
+const assert=require('node:assert/strict');
+const core=require('../content/core.js');
+assert.deepEqual(core.references('Figure 1C and Fig. 1A show the result.'),['1']);
+assert.deepEqual(core.references('Figs. 1–3 and Figure S2B'),['1','2','3','S2']);
+assert.deepEqual(core.references('Figures 2A, 3B and 4C'),['2','3','4']);
+assert.deepEqual(core.references('configuration 1 and figurative 3'),[]);
+assert.equal(core.captionID('Figure 12. Overview'), '12');
+assert.equal(core.endpoint('https://api.openai.com/v1/'),'https://api.openai.com/v1/chat/completions');
+assert.equal(core.endpoint('https://api.deepseek.com/chat/completions'),'https://api.deepseek.com/chat/completions');
+assert.throws(()=>core.endpoint('http://example.com'));
+const viewport={width:600,height:800,scale:1,convertToViewportPoint:(x,y)=>[x,800-y]};
+const item=(str,x,y,width=180)=>({str,width,transform:[10,0,0,10,x,800-y]});
+const items=[];for(let i=0;i<10;i++){items.push(item('Left '+i,40,100+i*13));items.push(item('Right '+i,320,100+i*13));}
+const paragraphs=core.parsePage({items},viewport,0);
+assert.equal(paragraphs.length,2);
+assert.match(paragraphs[0].text,/Left 0.*Left 9/);
+assert.match(paragraphs[1].text,/Right 0.*Right 9/);
+const figures=core.figuresFrom([{captionID:'1',pageIndex:2,text:'Figure 1. Caption',rect:[0,0,1,1]}]);
+assert.equal(figures[0].id,'1');assert.equal(figures[0].crop,null);
+assert.equal(core.translationRequest({model:'test'},'Text','Context').messages.length,2);
+console.log('PASS: references, whole-figure mapping, endpoint validation, double-column order, caption candidates, translation payload');
